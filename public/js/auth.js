@@ -180,7 +180,8 @@
 
   function localStore() {
     var s = readLS(LS_LOCAL, null);
-    if (!s) s = { signupCode: newCode(), users: [], logins: [] };
+    if (!s) s = { users: [], logins: [] };
+    delete s.signupCode; // sign-up codes are no longer used
     return s;
   }
   function newCode() {
@@ -215,7 +216,7 @@
   function serverStatus() {
     if (!canServer) {
       var ls = localStore();
-      return Promise.resolve({ online: false, local: true, hasAccounts: ls.users.length > 0, needCode: ls.users.length > 0 });
+      return Promise.resolve({ online: false, local: true, hasAccounts: ls.users.length > 0 });
     }
     return api('api/auth/status', { timeout: 6000 }).then(function (j) {
       return { online: true, hasAccounts: j.hasAccounts, needCode: j.needCode };
@@ -233,7 +234,6 @@
     var id = C.normalizeIdentifier(form.identifier);
     if (!canServer) {
       var ls = localStore();
-      if (ls.users.length && String(form.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '') !== ls.signupCode.replace('-', '')) return Promise.reject(error('err_signup_code'));
       if (ls.users.some(function (u) { return u.identifier === id.value; })) return Promise.reject(error('err_exists'));
       var salt = randHex(16);
       return pbkdf2(form.password, salt, ITER).then(function (hash) {
@@ -248,7 +248,7 @@
         return s;
       });
     }
-    return api('api/auth/signup', { method: 'POST', body: { name: form.name, identifier: form.identifier, password: form.password, code: form.code } }).then(function (j) {
+    return api('api/auth/signup', { method: 'POST', body: { name: form.name, identifier: form.identifier, password: form.password } }).then(function (j) {
       memPassword = form.password;
       var s = { token: j.token, user: j.user, mode: 'online', at: Date.now() };
       setSession(s);
@@ -358,7 +358,7 @@
       var ls = localStore();
       var me = ls.users.filter(function (u) { return u.id === s.user.id; })[0];
       var isOwner = !!me && me.role === 'owner';
-      return Promise.resolve({ local: true, fetchedAt: Date.now(), me: s.user.id, isOwner: isOwner, signupCode: isOwner ? ls.signupCode : null,
+      return Promise.resolve({ local: true, fetchedAt: Date.now(), me: s.user.id, isOwner: isOwner,
         users: ls.users.map(localPublic), logins: isOwner ? ls.logins : ls.logins.filter(function (l) { return l.userId === s.user.id; }) });
     }
     if (!s.token) {
@@ -367,9 +367,7 @@
     }
     return api('api/accounts', {}, s.token).then(function (j) {
       j.fetchedAt = Date.now();
-      var keep = Object.assign({}, j);
-      delete keep.signupCode; // never stored on the device
-      writeLS(LS_LIST, keep);
+      writeLS(LS_LIST, j);
       return j;
     }, function (e) {
       if (e.server && e.status === 401) { expire(); throw error('err_session_ended'); }
@@ -385,7 +383,6 @@
       var me = ls.users.filter(function (u) { return u.id === s.user.id; })[0];
       if (!me || me.role !== 'owner') return Promise.reject(error('err_owner_only'));
       var u = body && ls.users.filter(function (x) { return x.id === body.id; })[0];
-      if (action === 'code') { ls.signupCode = newCode(); writeLS(LS_LOCAL, ls); return Promise.resolve({ signupCode: ls.signupCode }); }
       if (!u) return Promise.reject(error('err_not_found'));
       if (u.id === me.id) return Promise.reject(error('err_self'));
       if (action === 'disable') { u.disabled = !!body.disabled; writeLS(LS_LOCAL, ls); return Promise.resolve({ user: localPublic(u) }); }

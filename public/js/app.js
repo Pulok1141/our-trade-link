@@ -2066,14 +2066,15 @@
     function keep() {
       var f = root.querySelector('[data-auth-form]');
       if (!f) return;
-      ['name', 'identifier', 'code'].forEach(function (k) { if (f[k]) st.values[k] = f[k].value; });
+      ['name', 'identifier'].forEach(function (k) { if (f[k]) st.values[k] = f[k].value; });
     }
 
     function statusHtml(srv) {
-      return !srv ? '<span class="sync-dot syncing"></span>' + T('auth_checking')
+      return (!srv ? '<span class="sync-dot syncing"></span>' + T('auth_checking')
         : srv.local ? '<span class="sync-dot local"></span>' + T('auth_local_mode')
         : srv.online ? '<span class="sync-dot online"></span>' + T('auth_server_ok')
-        : '<span class="sync-dot offline"></span>' + T(srv.hasAccounts ? 'auth_offline_ok' : 'auth_offline_first');
+        : '<span class="sync-dot offline"></span>' + T(srv.hasAccounts ? 'auth_offline_ok' : 'auth_offline_first')) +
+        (offlineReady() ? '<span class="offline-ready" data-offline-ready>' + icon('check') + T('offline_ready') + '</span>' : '');
     }
 
     function render() {
@@ -2094,7 +2095,7 @@
         }).join('') + '</ul>' +
         '<a class="auth-help" href="tel:' + HELPLINE_TEL + '">' + icon('phone') + '<span>' + T('helpline') + ': <b>' + esc(U.loc(HELPLINE)) + '</b></span></a></div></section>' +
         '<section class="auth-panel">' +
-        '<div class="auth-tools"><button type="button" class="btn btn-ghost btn-sm" data-a-lang>' + icon('globe') + '<span>' + T('lang_switch') + '</span></button>' +
+        '<div class="auth-tools">' + authInstallBtn() + '<button type="button" class="btn btn-ghost btn-sm" data-a-lang>' + icon('globe') + '<span>' + T('lang_switch') + '</span></button>' +
         '<button type="button" class="icon-btn" data-a-theme aria-label="' + T(U.prefs.theme === 'dark' ? 'theme_light' : 'theme_dark') + '">' + icon(U.prefs.theme === 'dark' ? 'sun' : 'moon') + '</button></div>' +
         '<div class="auth-card">' +
         '<div class="auth-mobile-brand">' + U.logo(46) + '<div><b>' + esc(shopName()) + '</b><small>' + T('app_tagline') + '</small></div></div>' +
@@ -2114,7 +2115,6 @@
           : '<input class="input" name="identifier" type="tel" inputmode="tel" autocomplete="username" placeholder="01XXXXXXXXX" required value="' + esc(idVal) + '">', true) +
         field('password', pwInput('password', isSignup ? 'new-password' : 'current-password'), true, '', isSignup ? T('password_hint') : '') +
         (isSignup ? field('confirm_password', pwInput('confirm', 'new-password'), true) : '') +
-        (isSignup && !first ? field('signup_code', '<input class="input mono" name="code" autocomplete="off" placeholder="XXXX-XXXX" maxlength="12" required value="' + esc(st.values.code || '') + '">', true, '', T('signup_code_hint')) : '') +
         (srv.needKey ? field('access_key', '<input class="input" name="key" type="password" autocomplete="off" required>', true, '', T('access_key_desc')) : '') +
         '<div class="form-errors" data-err role="alert" hidden></div>' +
         '<button type="submit" class="btn btn-primary btn-lg btn-block" data-submit>' + icon(isSignup ? 'plus' : 'lock') + '<span>' + T(isSignup ? (first ? 'auth_create_owner' : 'auth_create') : 'sign_in') + '</span></button>' +
@@ -2132,6 +2132,8 @@
       bindEyes(root);
       root.querySelector('[data-a-lang]').addEventListener('click', function () { keep(); U.setLang(U.prefs.lang === 'en' ? 'bn' : 'en'); render(); });
       root.querySelector('[data-a-theme]').addEventListener('click', function () { keep(); U.setTheme(U.prefs.theme === 'dark' ? 'light' : 'dark'); render(); });
+      var instBtn = root.querySelector('[data-a-install]');
+      if (instBtn) instBtn.addEventListener('click', function () { keep(); runInstall(); });
       var tabs = root.querySelector('[data-tabs]');
       if (tabs) tabs.addEventListener('change', function (e) { keep(); st.tab = e.target.value; st.tabPicked = true; st.notice = ''; render(); });
       root.querySelector('[data-idtype]').addEventListener('change', function (e) {
@@ -2146,7 +2148,7 @@
         var isSignup = st.tab === 'signup';
         var val = {
           name: form.name ? form.name.value : '', identifier: form.identifier.value, password: form.password.value,
-          confirm: form.confirm ? form.confirm.value : null, code: form.code ? form.code.value : ''
+          confirm: form.confirm ? form.confirm.value : null
         };
         if (form.key) S.setAccessKey(form.key.value.trim());
         var bad = A.validate(val, isSignup);
@@ -2186,10 +2188,17 @@
         var before = st.server;
         st.server = s;
         if (before.hasAccounts !== s.hasAccounts || before.needKey !== s.needKey) { st.server = before; keep(); st.server = s; render(); return; }
-        var line = root.querySelector('.auth-status');
-        if (line && (before.online !== s.online || before.local !== s.local)) line.innerHTML = statusHtml(s);
+        refreshStatusLine();
       });
     }, 10000);
+    function refreshStatusLine() {
+      var line = root.querySelector('.auth-status');
+      var html = statusHtml(st.server);
+      if (line && line.getAttribute('data-html') !== html) { line.innerHTML = html; line.setAttribute('data-html', html); }
+    }
+    if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!signedIn && gen === authGen) refreshStatusLine();
+    });
   }
 
   /* ---------- after sign-in ---------- */
@@ -2416,15 +2425,8 @@
         '<div><dt>' + T('acct_entries') + '</dt><dd>' + U.loc(mine.entries) + '</dd></div>' +
         '<div><dt>' + T('acct_sales_by') + '</dt><dd>' + U.loc(mine.sales) + ' · ' + money(mine.salesAmt) + '</dd></div></dl></section>';
 
-      if (L2.isOwner && L2.signupCode) {
-        h += '<section class="card code-card"><div class="card-head"><h2>' + icon('key') + T('signup_code') + '</h2></div>' +
-          '<p class="muted">' + T('acct_code_desc') + '</p><div class="code-box"><span class="mono" data-code>' + esc(L2.signupCode) + '</span>' +
-          '<button type="button" class="btn btn-ghost btn-sm" data-copy>' + icon('copy') + T('copy') + '</button>' +
-          '<button type="button" class="btn btn-ghost btn-sm" data-newcode>' + icon('refresh') + T('acct_new_code') + '</button></div>' +
-          '<p class="hint">' + T('acct_code_hint') + '</p></section>';
-      } else {
-        h += '<section class="card code-card"><div class="card-head"><h2>' + icon('shield') + T('acct_how_title') + '</h2></div><p class="muted">' + T('acct_how_desc') + '</p></section>';
-      }
+      h += '<section class="card code-card"><div class="card-head"><h2>' + icon('shield') + T('acct_how_title') + '</h2></div><p class="muted">' + T('acct_how_desc') + '</p>' +
+        (L2.isOwner ? '<p class="hint">' + T('acct_how_owner') + '</p>' : '') + '</section>';
       h += '</div>';
 
       var users = L2.users || [];
@@ -2510,12 +2512,9 @@
         if (e.target.matches('[data-filter]')) { state.filter = e.target.value; refresh(); }
       });
       bodyEl.addEventListener('click', function (e) {
-        var b = e.target.closest('[data-copy],[data-newcode],[data-toggle-user],[data-reset-user]');
+        var b = e.target.closest('[data-toggle-user],[data-reset-user]');
         if (!b) return;
-        if (b.hasAttribute('data-copy')) copyText(el.querySelector('[data-code]').textContent);
-        else if (b.hasAttribute('data-newcode')) {
-          U.confirmBox(t('acct_new_code_confirm'), { okText: t('acct_new_code') }).then(function (ok) { if (ok) ownerDo('code'); });
-        } else if (b.dataset.toggleUser) {
+        if (b.dataset.toggleUser) {
           var dis = b.dataset.dis === '1';
           U.confirmBox(t(dis ? 'acct_disable_confirm' : 'acct_enable_confirm'), { danger: dis, okText: t(dis ? 'acct_disable' : 'acct_enable') })
             .then(function (ok) { if (ok) ownerDo('disable', { id: b.dataset.toggleUser, disabled: dis }); });
@@ -2538,6 +2537,35 @@
   /* ---------- Help & helpline page, install ---------- */
 
   var installPrompt = null;
+  var justInstalled = false;
+  function offlineReady() { return !!(navigator.serviceWorker && navigator.serviceWorker.controller); }
+  function devicePlatform() {
+    var ua = navigator.userAgent || '';
+    if (/iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) return 'ios';
+    return /Android/.test(ua) ? 'android' : 'pc';
+  }
+  function authInstallBtn() {
+    var st = installState();
+    return '<button type="button" class="btn btn-sm auth-install" data-a-install data-state="' + st + '"' + (st === 'installed' ? ' hidden' : '') +
+      ' title="' + T('install_desc') + '">' + icon(justInstalled ? 'check' : 'download') + '<span>' + T(justInstalled ? 'installed_short' : 'install_app') + '</span></button>';
+  }
+  function showInstallHelp() {
+    var p = devicePlatform(), st = installState();
+    var steps = [['pc', 'inst_pc'], ['android', 'inst_android'], ['ios', 'inst_iphone']];
+    steps.sort(function (a, b) { return (b[0] === p) - (a[0] === p); }); // this device first
+    U.modal({
+      title: t('install_app'),
+      body: (st === 'installed' || justInstalled ? '<p class="notice ok">' + icon('check') + '<span>' + T('install_done') + '</span></p>' : '') +
+        (st === 'insecure' ? '<p class="notice">' + icon('alert') + '<span>' + T('install_insecure') + '</span></p>' : '') +
+        '<p class="muted">' + T('install_desc') + '</p>' +
+        '<ul class="help-list inst-list">' + steps.map(function (x) {
+          return '<li' + (x[0] === p ? ' class="this-device"' : '') + '>' + (x[0] === p ? '<span class="badge b-red">' + T('inst_this_device') + '</span> ' : '') + T(x[1]) + '</li>';
+        }).join('') + '</ul>' +
+        '<p class="hint">' + T('inst_already') + '</p>' +
+        '<p class="notice ok">' + icon('cloud') + '<span>' + T(S.serverAvailable() ? 'inst_offline' : 'inst_offline_web') + '</span></p>',
+      footer: '<button type="button" class="btn btn-primary" data-close>' + T('ok') + '</button>'
+    });
+  }
   function isStandalone() { return (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || window.navigator.standalone === true; }
   function installState() {
     if (isStandalone()) return 'installed';
@@ -2550,15 +2578,18 @@
     if (st === 'installed') return '<span class="badge b-green">' + icon('check') + T('install_done') + '</span>';
     if (st === 'ready') return '<button type="button" class="btn btn-primary" data-install-now>' + icon('download') + T('install_app') + '</button>';
     if (st === 'insecure') return '<p class="notice">' + icon('alert') + '<span>' + T('install_insecure') + '</span></p>';
-    return '<p class="notice">' + icon('download') + '<span>' + T('installed_hint') + '</span></p>';
+    return '<button type="button" class="btn btn-primary" data-install-now>' + icon('download') + T('install_app') + '</button>';
   }
   function updateInstallButtons() {
     var st = installState();
     document.querySelectorAll('[data-install-top]').forEach(function (b) { b.hidden = st !== 'ready'; });
     document.querySelectorAll('[data-install-state]').forEach(function (el) { el.innerHTML = installStateHtml(); });
+    document.querySelectorAll('[data-a-install]').forEach(function (b) { b.outerHTML = authInstallBtn(); });
+    var ab = document.querySelector('[data-a-install]');
+    if (ab) ab.addEventListener('click', runInstall);
   }
   function runInstall() {
-    if (!installPrompt) { U.toast(t(isStandalone() ? 'install_done' : 'installed_hint'), 'info'); return; }
+    if (!installPrompt) { showInstallHelp(); return; }
     var p = installPrompt;
     installPrompt = null;
     p.prompt();
@@ -2852,7 +2883,7 @@
     });
 
     window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); installPrompt = e; updateInstallButtons(); });
-    window.addEventListener('appinstalled', function () { installPrompt = null; updateInstallButtons(); U.toast(t('install_done'), 'success'); });
+    window.addEventListener('appinstalled', function () { installPrompt = null; justInstalled = true; updateInstallButtons(); U.toast(t('install_done'), 'success'); });
 
     if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
       window.addEventListener('load', function () {

@@ -42,7 +42,7 @@ test('dynamically built keys exist', () => {
   ['online', 'offline', 'local'].forEach((x) => keys.push('acct_mode_' + x));
   ['due', 'oldest', 'name'].forEach((x) => keys.push('due_sort_' + x));
   ['dues', 'accounts', 'help'].forEach((x) => keys.push('nav_' + x));
-  ['err_identifier', 'err_name', 'err_password_short', 'err_password_long', 'err_password_match', 'err_signup_code', 'err_exists', 'err_login', 'err_disabled',
+  ['err_identifier', 'err_name', 'err_password_short', 'err_password_long', 'err_password_match', 'err_exists', 'err_login', 'err_disabled',
     'err_locked', 'err_owner_only', 'err_not_found', 'err_self', 'err_current_password', 'err_offline', 'err_offline_unknown', 'err_need_online', 'err_access_key', 'err_session_ended'].forEach((k) => keys.push(k));
   ['bag', 'piece', 'cft', 'kg', 'ton', 'truck'].forEach((u) => ['_one', '_many', '_label'].forEach((s) => keys.push('unit_' + u + s)));
   ['name', 'due', 'bill', 'recent'].forEach((s) => keys.push('sort_' + s));

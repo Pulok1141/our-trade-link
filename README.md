@@ -76,12 +76,12 @@ Double-click `public\index.html`. The app runs fully in the browser and saves to
 The first time the app opens, it asks you to **create the owner account** (the main admin). Do this yourself right away on the shop PC.
 
 - **Sign up with Gmail or a mobile number.** Choose *Gmail* or *Mobile number*, enter your name and a password (at least 6 characters). Mobile numbers can be typed any way, such as `01712-345678`, `+8801712345678` or Bangla digits. They are all saved as `01712345678`.
-- **Adding staff:** only the owner sees the **sign-up code** (Admin Accounts page, format `ABCD-1234`). A staff member opens **Sign up**, enters their own Gmail or mobile number, a password and that code. The owner can make a new code at any time; the old one stops working.
+- **Adding staff:** a staff member opens **Create account** on the front page and enters their name, their own Gmail or mobile number and a password. **No code is needed.** Every account after the owner's is an admin. The owner sees every account on **Admin Accounts** and can turn off any account they do not recognise.
 - **Sign in** with the same Gmail or mobile number and password. After 5 wrong passwords, sign-in waits a little before the next try.
 - **Log out:** account button (top right) → **Log out**. **All shop data stays saved.** When you sign in again, everything is exactly as you left it.
 - **Offline sign-in:** an account that has signed in on a device before can sign in there even when the shop computer is off. Entries are saved on the device; when the connection is back, the top bar shows **Sign in again to sync**: tap it and enter your password, and the changes upload.
 - **What is recorded:** for each account, when it signed up, every sign-in (time, browser, device), how many entries it made, and its sales total. Every sale, purchase, payment and stock change stores which account created, edited or deleted it. See it all on **Admin Accounts**.
-- **Owner tools (Admin Accounts):** turn an account off or on, reset a staff password (gives a temporary password), make a new sign-up code. Everyone can change their own password from the account menu.
+- **Owner tools (Admin Accounts):** turn an account off or on, reset a staff password (gives a temporary password). Everyone can change their own password from the account menu.
 - **Passwords are never stored as text.** The server keeps only a salted scrypt hash in `data\accounts.json`, separate from the shop data.
 
 **Owner forgot the password?** On the shop PC, open a terminal in this folder and run:
@@ -98,9 +98,15 @@ node tools/reset-password.js 01712345678
 
 ## 3. Install it like an app
 
-- **Shop PC (Edge or Chrome):** open http://localhost:3000 and click **Install** (top bar, Help page, Settings, or the install icon in the address bar). It then opens in its own window with the OTL icon and works without internet.
-- **Android (Chrome):** menu ⋮ → **Install app** / **Add to Home screen**.
-- **iPhone / iPad (Safari):** Share → **Add to Home Screen**.
+The front page (sign-in screen) has an **Install app** button at the top, so you can install before signing in. It is also on the top bar, the Help page and Settings.
+
+- **Computer (Edge or Chrome):** click **Install app**, then **Install** in the browser's box. It opens in its own window with the OTL icon.
+- **Android (Chrome):** tap **Install app**, or menu ⋮ → **Install app** / **Add to Home screen**.
+- **iPhone / iPad (Safari):** Share → **Add to Home Screen** → Add. (On iPhone the installed app keeps its own data, separate from Safari.)
+
+If the browser cannot install directly, the button shows the steps for that device. Once installed the button disappears inside the app.
+
+**The installed app works fully offline:** sign up, sign in, sales, purchases, payments, dues, invoices (PDF and image), backup and restore. On a computer or Android phone it uses the same accounts and data as the website in that browser. The first time, open the page once with internet so it can save itself; after that the front page shows **Ready to work offline**.
 
 On phones that open the shop computer through a plain `http://192.168.x.x` address, browsers only allow a home-screen shortcut, not a full offline install; the page still saves every entry on the phone while offline. A full install on phones needs the site served over HTTPS.
 
@@ -188,7 +194,7 @@ npm test
 58 automated tests cover:
 
 - **Calculations** (`tests/calc.test.js`): stock per product (including Rod in kg with decimals), weighted average cost, every invoice total, discounts and transport, customer and supplier dues and advances, due ageing (oldest bills paid first), ledgers with running balance, dashboard totals, daily chart, search ranking, invoice numbering, validation, Gmail / mobile number clean-up, Bangla-digit input, money rounding (all money is computed in whole paisa, so ৳ totals never drift).
-- **Accounts** (`tests/auth.test.js`): owner sign-up, staff sign-up with the code, sign-in by Gmail or mobile, wrong password and lock-out, log out, sessions, turning accounts off, password reset and change, every entry stamped with its account.
+- **Accounts** (`tests/auth.test.js`): owner sign-up, staff sign-up with no code, sign-in by Gmail or mobile, wrong password and lock-out, log out, sessions, turning accounts off, password reset and change, every entry stamped with its account.
 - **Password hashing on the device** (`tests/auth-crypto.test.js`): the browser's offline sign-in check gives exactly the same result as Node's crypto.
 - **Invoice PDF** (`tests/pdf.test.js`): the downloaded PDF file is valid.
 - **Server and sync** (`tests/server.test.js`): sign-in required, sync push and pull, last-write-wins, rejected bad records, persistence and backups, database reset recovery, access key, live push events, path-traversal protection.
@@ -228,7 +234,7 @@ data/                      your shop data and accounts (created on first start, 
 
 **চালু করা:** ডেস্কটপের **Our Trade Link** আইকনে ডাবল-ক্লিক করুন। একটি কালো সার্ভার উইন্ডো খুলবে এবং ব্রাউজারে অ্যাপটি খুলে যাবে (ঠিকানা **http://localhost:3000**)। দোকান চলাকালীন কালো উইন্ডোটি বন্ধ করবেন না (ছোট করে রাখতে পারেন)। ব্রাউজারে *“localhost refused to connect”* দেখালে বুঝবেন সার্ভার চালু নেই: আইকনে ডাবল-ক্লিক করে আবার চালু করুন, তারপর পেজ রিফ্রেশ করুন। একই Wi-Fi-তে থাকা মোবাইলে স্ক্রিনে দেখানো **Network** ঠিকানাটি খুলুন। সব ডিভাইসে একই তথ্য সাথে সাথে দেখা যাবে।
 
-**অ্যাকাউন্ট:** প্রথমবার খুললে **মালিকের অ্যাকাউন্ট** তৈরি করুন (জিমেইল বা মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে)। কর্মচারীরা **অ্যাকাউন্ট খুলুন** থেকে নিজের জিমেইল/মোবাইল, পাসওয়ার্ড এবং মালিকের দেওয়া **সাইন-আপ কোড** দিয়ে অ্যাকাউন্ট খুলবেন (কোডটি শুধু মালিক **অ্যাডমিন অ্যাকাউন্ট** পেজে দেখতে পান)। উপরের ডান কোণের অ্যাকাউন্ট বোতাম থেকে **লগ আউট** করুন। লগ আউট করলেও দোকানের সব তথ্য সংরক্ষিত থাকে; আবার সাইন ইন করলে সব আগের মতো পাবেন। কে কখন সাইন ইন করেছেন এবং কোন হিসাব কে লিখেছেন, সব **অ্যাডমিন অ্যাকাউন্ট** পেজে দেখা যায়। মালিক পাসওয়ার্ড ভুলে গেলে দোকানের কম্পিউটারে `node tools/reset-password.js <জিমেইল বা মোবাইল>` চালান।
+**অ্যাকাউন্ট:** প্রথমবার খুললে **মালিকের অ্যাকাউন্ট** তৈরি করুন (জিমেইল বা মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে)। কর্মচারীরা প্রথম পাতার **অ্যাকাউন্ট খুলুন** থেকে নিজের নাম, জিমেইল/মোবাইল ও পাসওয়ার্ড দিয়ে অ্যাকাউন্ট খুলবেন, **কোনো কোড লাগবে না**। মালিক **অ্যাডমিন অ্যাকাউন্ট** পেজে সব অ্যাকাউন্ট দেখতে পান এবং অচেনা যেকোনো অ্যাকাউন্ট বন্ধ করতে পারেন। উপরের ডান কোণের অ্যাকাউন্ট বোতাম থেকে **লগ আউট** করুন। লগ আউট করলেও দোকানের সব তথ্য সংরক্ষিত থাকে; আবার সাইন ইন করলে সব আগের মতো পাবেন। কে কখন সাইন ইন করেছেন এবং কোন হিসাব কে লিখেছেন, সব **অ্যাডমিন অ্যাকাউন্ট** পেজে দেখা যায়। মালিক পাসওয়ার্ড ভুলে গেলে দোকানের কম্পিউটারে `node tools/reset-password.js <জিমেইল বা মোবাইল>` চালান।
 
 **অনলাইন ওয়েবসাইট:** https://pulok1141.github.io/our-trade-link/ — যেকোনো মোবাইল বা কম্পিউটারের ব্রাউজারে খোলা ও ইনস্টল করা যায়, ইন্টারনেট ছাড়াও চলে। ওয়েবসাইটে তথ্য সেই ডিভাইসের ব্রাউজারেই সংরক্ষিত থাকে; অন্য ডিভাইসে নিতে **সেটিংস → ব্যাকআপ ডাউনলোড** ও **ব্যাকআপ থেকে রিস্টোর** ব্যবহার করুন। একাধিক ডিভাইসে লাইভ শেয়ারের জন্য দোকানের কম্পিউটারের সার্ভার ব্যবহার করুন।
 
@@ -236,7 +242,7 @@ data/                      your shop data and accounts (created on first start, 
 
 **অফলাইন:** ইন্টারনেট বা সার্ভার বন্ধ থাকলেও বিক্রি, ক্রয় ও জমা সব কাজ চলবে। তথ্য ডিভাইসে সংরক্ষিত থাকবে এবং সংযোগ ফিরলে নিজে থেকেই সার্ভারে চলে যাবে (“অপেক্ষমাণ” সংখ্যা দেখায়)।
 
-**ইনস্টল:** দোকানের কম্পিউটারে Edge/Chrome-এ **Install** বোতাম চাপুন (উপরের বার, সহায়তা পেজ বা সেটিংস)। অ্যাপটি নিজের আইকনে খুলবে এবং ইন্টারনেট ছাড়াও চলবে।
+**ইনস্টল:** প্রথম পাতার (সাইন-ইন পাতা) উপরে **অ্যাপ ইনস্টল করুন** বোতাম চাপুন, তারপর ব্রাউজারের বক্সে **Install** চাপুন (উপরের বার, সহায়তা পেজ ও সেটিংসেও আছে)। অ্যাপটি নিজের আইকনে খুলবে এবং ইন্টারনেট ছাড়াই সব কাজ চলবে: অ্যাকাউন্ট খোলা, সাইন ইন, বিক্রয়, ক্রয়, বাকি, চালান ও ব্যাকআপ। কম্পিউটার ও অ্যান্ড্রয়েডে ইনস্টল করা অ্যাপ ওই ব্রাউজারের ওয়েবসাইটের একই তথ্য ব্যবহার করে। প্রথমবার একবার ইন্টারনেটসহ পাতাটি খুলুন; তারপর প্রথম পাতায় **অফলাইনে কাজের জন্য প্রস্তুত** দেখাবে।
 
 | কাজ | কোথায় |
 |---|---|

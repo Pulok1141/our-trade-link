@@ -933,3 +933,15 @@ body.auth-mode .app, body.auth-mode #drawer-backdrop { display: none; }
 }
 .auth-notice.auth-info { background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); font-weight: 500; line-height: 1.5; }
 .auth-notice.auth-info .ic { color: var(--red-text); }
+/* Install app on the sign-in screen, offline-ready mark, install steps */
+.auth-tools .auth-install { background: var(--red-soft); color: var(--red-text); border: 1px solid transparent; margin-right: auto; }
+.auth-tools .auth-install:hover { filter: brightness(1.1); }
+.auth-tools .auth-install[data-state="installed"] { display: none; }
+.auth-status { flex-wrap: wrap; text-align: center; row-gap: 4px; }
+.offline-ready { display: inline-flex; align-items: center; gap: 4px; color: var(--green-text); font-weight: 600; }
+.offline-ready .ic { width: 13px; height: 13px; }
+.notice.ok { background: var(--green-soft); color: var(--green-text); }
+.inst-list { margin-top: 10px; }
+.inst-list li.this-device { color: var(--text); font-weight: 600; }
+.inst-list .badge { margin-right: 4px; vertical-align: 1px; }
+.inst-list + .hint { margin: 14px 0 12px; }

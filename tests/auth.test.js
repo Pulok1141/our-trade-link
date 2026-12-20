@@ -21,11 +21,11 @@ async function call(app, method, url, body, token) {
 }
 const rec = (id, updatedAt, extra) => Object.assign({ id, updatedAt, createdAt: 1 }, extra || {});
 
-test('first sign-up becomes the owner; later sign-ups need the owner\'s code', async () => {
+test('first sign-up becomes the owner; later sign-ups become admins with no code', async () => {
   const app = await start();
   try {
     let st = await call(app, 'GET', '/api/auth/status');
-    assert.deepEqual([st.json.hasAccounts, st.json.needCode], [false, false]);
+    assert.equal(st.json.hasAccounts, false);
 
     const owner = await call(app, 'POST', '/api/auth/signup', { name: 'Mahmud', identifier: 'Owner.Shop@Gmail.com', password: 'secret123' });
     assert.equal(owner.status, 200);
@@ -36,28 +36,27 @@ test('first sign-up becomes the owner; later sign-ups need the owner\'s code', a
     assert.ok(owner.json.user.createdAt > 0);
 
     st = await call(app, 'GET', '/api/auth/status');
-    assert.equal(st.json.needCode, true);
+    assert.equal(st.json.hasAccounts, true);
+    assert.equal(st.json.needCode, undefined);
 
-    const noCode = await call(app, 'POST', '/api/auth/signup', { name: 'Rafi', identifier: '01712345678', password: 'secret123' });
-    assert.equal(noCode.status, 403);
-    assert.equal(noCode.json.error, 'err_signup_code');
-
-    const list = await call(app, 'GET', '/api/accounts', null, owner.json.token);
-    const code = list.json.signupCode;
-    assert.match(code, /^[A-Z0-9]{4}-[A-Z0-9]{4}$/);
-    const admin = await call(app, 'POST', '/api/auth/signup', { name: 'Rafi', identifier: '+880 1712-345678', password: 'secret123', code: code.toLowerCase() });
+    const admin = await call(app, 'POST', '/api/auth/signup', { name: 'Rafi', identifier: '+880 1712-345678', password: 'secret123' });
     assert.equal(admin.status, 200);
     assert.equal(admin.json.user.role, 'admin');
     assert.equal(admin.json.user.identifier, '01712345678');
     assert.equal(admin.json.user.idType, 'phone');
 
-    const dup = await call(app, 'POST', '/api/auth/signup', { name: 'Xy', identifier: '01712345678', password: 'secret123', code });
+    const dup = await call(app, 'POST', '/api/auth/signup', { name: 'Xy', identifier: '01712345678', password: 'secret123' });
     assert.equal(dup.status, 409);
+    assert.equal(dup.json.error, 'err_exists');
+    // an old app that still sends a code is accepted the same way
+    const third = await call(app, 'POST', '/api/auth/signup', { name: 'Mita', identifier: 'mita@gmail.com', password: 'secret123', code: 'ANY-CODE' });
+    assert.equal(third.status, 200);
+    assert.equal(third.json.user.role, 'admin');
 
-    // an admin never sees the sign-up code
-    const adminList = await call(app, 'GET', '/api/accounts', null, admin.json.token);
-    assert.equal(adminList.json.signupCode, null);
-    assert.equal(adminList.json.users.length, 2);
+    const ownerList = await call(app, 'GET', '/api/accounts', null, owner.json.token);
+    assert.equal(ownerList.json.users.length, 3);
+    assert.equal('signupCode' in ownerList.json, false);
+    assert.deepEqual(ownerList.json.users.map((u) => u.role), ['owner', 'admin', 'admin']);
   } finally { await stop(app); }
 });
 
@@ -112,8 +111,7 @@ test('every entry remembers which account created, edited and deleted it', async
   const app = await start();
   try {
     const o = (await call(app, 'POST', '/api/auth/signup', { name: 'Owner', identifier: 'o@gmail.com', password: 'pass1234' })).json;
-    const code = (await call(app, 'GET', '/api/accounts', null, o.token)).json.signupCode;
-    const a = (await call(app, 'POST', '/api/auth/signup', { name: 'Admin', identifier: '01812345678', password: 'pass1234', code })).json;
+    const a = (await call(app, 'POST', '/api/auth/signup', { name: 'Admin', identifier: '01812345678', password: 'pass1234' })).json;
     await call(app, 'POST', '/api/sync', { sinceRev: 0, changes: [{ col: 'sales', rec: rec('s1', 10, { no: 'INV-000001' }) }] }, o.token);
     await call(app, 'POST', '/api/sync', { sinceRev: 0, changes: [{ col: 'sales', rec: rec('s1', 20, { no: 'INV-000001', paid: 5 }) }] }, a.token);
     await call(app, 'POST', '/api/sync', { sinceRev: 0, changes: [{ col: 'sales', rec: rec('s1', 30, { no: 'INV-000001', deleted: true }) }] }, a.token);
@@ -151,11 +149,9 @@ test('owner controls: disable an account, reset its password; change own passwor
   const app = await start();
   try {
     const o = (await call(app, 'POST', '/api/auth/signup', { name: 'Owner', identifier: 'o@gmail.com', password: 'pass1234' })).json;
-    const code = (await call(app, 'GET', '/api/accounts', null, o.token)).json.signupCode;
-    const a = (await call(app, 'POST', '/api/auth/signup', { name: 'Admin', identifier: 'a@gmail.com', password: 'pass1234', code })).json;
+    const a = (await call(app, 'POST', '/api/auth/signup', { name: 'Admin', identifier: 'a@gmail.com', password: 'pass1234' })).json;
 
     // admins cannot use owner controls
-    assert.equal((await call(app, 'POST', '/api/accounts/code', {}, a.token)).status, 403);
     assert.equal((await call(app, 'POST', '/api/accounts/disable', { id: o.user.id, disabled: true }, a.token)).status, 403);
     // owner cannot lock themself out
     assert.equal((await call(app, 'POST', '/api/accounts/disable', { id: o.user.id, disabled: true }, o.token)).status, 400);
@@ -170,9 +166,10 @@ test('owner controls: disable an account, reset its password; change own passwor
     assert.equal((await call(app, 'POST', '/api/auth/login', { identifier: 'a@gmail.com', password: 'pass1234' })).status, 401);
     assert.equal((await call(app, 'POST', '/api/auth/login', { identifier: 'a@gmail.com', password: reset.tempPassword })).status, 200);
 
-    const newCode = (await call(app, 'POST', '/api/accounts/code', {}, o.token)).json.signupCode;
-    assert.notEqual(newCode, code);
-    assert.equal((await call(app, 'POST', '/api/auth/signup', { name: 'Late', identifier: 'l@gmail.com', password: 'pass1234', code })).status, 403);
+    // a turned-off account stays off: it cannot simply sign up again with the same Gmail
+    await call(app, 'POST', '/api/accounts/disable', { id: a.user.id, disabled: true }, o.token);
+    assert.equal((await call(app, 'POST', '/api/auth/signup', { name: 'Again', identifier: 'a@gmail.com', password: 'pass9999' })).json.error, 'err_exists');
+    await call(app, 'POST', '/api/accounts/disable', { id: a.user.id, disabled: false }, o.token);
 
     const second = (await call(app, 'POST', '/api/auth/login', { identifier: 'o@gmail.com', password: 'pass1234' })).json.token;
     assert.equal((await call(app, 'POST', '/api/auth/password', { current: 'wrong', next: 'newpass99' }, o.token)).json.error, 'err_current_password');

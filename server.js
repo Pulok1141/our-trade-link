@@ -323,7 +323,6 @@ function createApp(options) {
           return send(res, 200, Object.assign({ ok: true }, accounts.changePassword(auth, await jsonBody(req))));
         }
         if (url.pathname === '/api/accounts' && req.method === 'GET') return send(res, 200, Object.assign({ ok: true }, accounts.list(auth)));
-        if (url.pathname === '/api/accounts/code' && req.method === 'POST') return send(res, 200, Object.assign({ ok: true }, accounts.regenerateCode(auth)));
         if (url.pathname === '/api/accounts/disable' && req.method === 'POST') {
           return send(res, 200, Object.assign({ ok: true }, accounts.setDisabled(auth, await jsonBody(req))));
         }
