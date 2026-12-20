@@ -7,7 +7,7 @@
  */
 'use strict';
 
-const VERSION = 'otl-v1.4.0';
+const VERSION = 'otl-v1.4.1';
 const FONT_CACHE = 'otl-fonts-v1';
 const SHELL = [
   './',
@@ -58,7 +58,9 @@ async function networkFirst(request, isNavigation) {
       : new Request(request, { cache: 'no-cache' });
     const response = await Promise.race([fetch(fresh), timeout(4000)]);
     if (response && response.ok && response.type === 'basic') {
-      cache.put(isNavigation ? 'index.html' : request, response.clone());
+      // one saved copy per file: "app.js?v=<release>" is stored as "app.js"
+      const key = new URL(request.url); key.search = '';
+      cache.put(isNavigation ? 'index.html' : key.href, response.clone());
     }
     return response;
   } catch (e) {
