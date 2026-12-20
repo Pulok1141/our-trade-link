@@ -4,7 +4,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { build, releaseId } = require('../tools/build-static');
+const { build, releaseId, defaultApi } = require('../tools/build-static');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 
@@ -59,6 +59,13 @@ test('website copy: online versions point at the online database', () => {
   for (const bad of ['http://evil.example/', 'javascript:alert(1)', 'https://a b/', '"><script>']) {
     assert.throws(() => build(path.join(os.tmpdir(), 'otl-never'), 'x', bad), /--api/, bad);
   }
+});
+
+test('website copy: where the data goes when --api is not given', () => {
+  assert.strictEqual(defaultApi({}), 'none');
+  assert.strictEqual(defaultApi({ VERCEL: '1' }), 'cloud');
+  assert.strictEqual(defaultApi({ VERCEL: '1', OTL_API: 'https://our-trade-link.vercel.app/' }), 'https://our-trade-link.vercel.app/');
+  assert.strictEqual(defaultApi({ OTL_API: 'none' }), 'none');
 });
 
 test('website copy: release id comes from the commit and is safe in an address', () => {

@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": null,
   "installCommand": "echo No packages to install",
-  "buildCommand": "node tools/build-static.js dist --api=cloud",
+  "buildCommand": "node tools/build-static.js dist",
   "outputDirectory": "dist",
   "regions": ["sin1"],
   "functions": {

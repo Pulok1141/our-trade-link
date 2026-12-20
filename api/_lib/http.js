@@ -8,6 +8,7 @@ const MAX_BODY = 4 * 1024 * 1024; // Vercel accepts at most 4.5 MB per request
 // Websites allowed to call the API from a browser (the API's own address is always allowed).
 const DEFAULT_ORIGINS = [
   'https://pulok1141.github.io',
+  'https://our-trade-link.vercel.app',
   'https://ourtradelink.vercel.app',
   'https://our-trade-link-nine.vercel.app'
 ];

@@ -1,6 +1,7 @@
 # Runs every test, then publishes the app (a copy of the public folder, made by tools/build-static.js)
 # to GitHub Pages and to Vercel (https://ourtradelink.vercel.app), both on every change.
-# Both use the online database behind https://ourtradelink.vercel.app (api/cloud.js): sign in from any device.
+# (https://our-trade-link.vercel.app is the Vercel project linked to this repository: it updates by itself.)
+# All of them use the online database behind https://our-trade-link.vercel.app (api/cloud.js): sign in from any device.
 # Until that database is connected, they keep working in device-only mode (data saved in each browser).
 name: Test and publish website
 
@@ -44,8 +45,8 @@ jobs:
       # with this release stamped on the app files so browsers never mix old and new files
       - name: Make the website copy
         run: |
-          node tools/build-static.js dist --api=https://ourtradelink.vercel.app/
-          grep -q '<meta name="otl-server" content="https://ourtradelink.vercel.app/">' dist/index.html
+          node tools/build-static.js dist --api=https://our-trade-link.vercel.app/
+          grep -q '<meta name="otl-server" content="https://our-trade-link.vercel.app/">' dist/index.html
           ! grep -q '?v=dev' dist/index.html
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3

@@ -4,9 +4,10 @@ A live, multi-device shop manager for a cement and building materials shop. It w
 
 **Developer:** Mahmudul Hasan Pulok · mahmudulhasanpulok33@gmail.com · **Helpline:** 01642351582
 
-**Live websites (free, open from anywhere):**
+**Live websites (free, open from anywhere, one account on all of them):**
+- https://our-trade-link.vercel.app/ (Vercel, main address, holds the online database)
 - https://pulok1141.github.io/our-trade-link/ (GitHub Pages)
-- https://ourtradelink.vercel.app/ (Vercel)
+- https://ourtradelink.vercel.app/ (Vercel, second copy)
 
 - **Products:** Cement (Bag/Bags), Bricks (Pieces), Sand (Bag/Bags), Concrete (Bag/Bags), Red Sand (Bag/Bags), Rod (Kg, decimals allowed such as 250.5 kg). You can add more products with their own units.
 - **Money:** Taka (৳), shown with Bangladeshi grouping (৳ 1,25,000).
@@ -64,17 +65,16 @@ Double-click `public\index.html`. The app runs fully in the browser and saves to
 
 ### Online versions (GitHub Pages and Vercel)
 
-The same app is live, free, at two addresses:
+The same app is live, free, at three addresses:
 
 | Address | Host | Updates |
 |---|---|---|
-| **https://pulok1141.github.io/our-trade-link/** | GitHub Pages | automatically, every time the code changes on GitHub |
-| **https://ourtradelink.vercel.app/** | Vercel (project `our-trade-link`) | automatically, at the same time (needs the `VERCEL_TOKEN` secret, see below) |
+| **https://our-trade-link.vercel.app/** | Vercel, your account (project `our-trade-link`, linked to this GitHub repository). **Holds the online database.** | automatically: Vercel builds every change pushed to GitHub |
+| **https://pulok1141.github.io/our-trade-link/** | GitHub Pages | automatically, after GitHub runs all tests (publishes only if they pass) |
+| **https://ourtradelink.vercel.app/** | Vercel, second account (project `our-trade-link`) | at the same time, if the `VERCEL_TOKEN` secret of that account is set (see below) |
 
-On every change, GitHub runs all tests first and publishes only if they pass, then publishes the same version to both addresses. The Vercel step waits for Vercel's build and checks that the website really serves the new version.
-
-- Both work on any phone or computer with a browser, install as an app (HTTPS, so phones can install it fully), and keep working with no internet once opened.
-- **Online accounts: one account on every device.** Both addresses use the same online database (on Vercel). Sign in with your Gmail or mobile number on any phone or computer, at either address, and you see the same shop data. Changes from other devices arrive within about 30 seconds.
+- All three work on any phone or computer with a browser, install as an app (HTTPS, so phones can install it fully), and keep working with no internet once opened.
+- **Online accounts: one account on every device.** All three addresses use the same online database (behind https://our-trade-link.vercel.app). Sign in with your Gmail or mobile number on any phone or computer, at any of them, and you see the same shop data. Changes from other devices arrive within about 30 seconds. For daily work, install the app from **https://our-trade-link.vercel.app/**.
 - **Works offline too.** Every signed-in device also keeps the whole shop on the device. Without internet you can still sign in (on a device used before) and keep selling; the changes go online by themselves when the internet returns.
 - Until the online database is connected (see *Online database* below), the websites keep working in device-only mode as before.
 
@@ -88,11 +88,11 @@ On every change, GitHub runs all tests first and publishes only if they pass, th
 
 #### Online database (one-time setup, free)
 
-The online API is `api/cloud.js`, a Vercel Function. It saves data in an **Upstash Redis** database (free plan: 256 MB and 500,000 commands a month, enough for a shop with several devices). To connect it:
+The online API is `api/cloud.js`, a Vercel Function. It saves data in an **Upstash Redis** database (free plan: 250 MB and 500,000 commands a month, enough for a shop with several devices).
 
-1. On vercel.com open the **our-trade-link** project → **Storage** → **Create Database** → **Upstash for Redis** (Marketplace) → **Free** plan, region **Singapore (ap-southeast-1)**, closest to Bangladesh.
-2. Connect it to the **our-trade-link** project (all environments). Vercel adds the database address and key (`KV_REST_API_URL`, `KV_REST_API_TOKEN`) to the project by itself; nobody needs to copy them.
-3. Publish again (push any change, or **Deployments → Redeploy**). https://ourtradelink.vercel.app/api/health then shows `"ready":true`.
+**Done on 20 December 2026:** the database `our-trade-link-db` (Upstash for Redis, Free plan, Singapore `sin1`, eviction off so nothing is ever thrown away) is in your Vercel account and connected to the **our-trade-link** project (Production and Preview). https://our-trade-link.vercel.app/api/health shows `"ready":true`. Vercel added the database address and key (`KV_REST_API_URL`, `KV_REST_API_TOKEN`) to the project by itself; they are not in this repository. **Open in Upstash** on the database page shows its usage.
+
+To set it up again somewhere else: in the Vercel project open **Storage → Create Database → Upstash for Redis → Free**, region **Singapore**, connect it to the project, then publish again.
 
 Optional settings in Vercel (**Settings → Environment Variables**): `CRON_SECRET` (Vercel sends it with the nightly backup call, so nobody else can start it) and `OTL_ALLOWED_ORIGINS` (extra website addresses allowed to use the API, separated by commas).
 
@@ -102,9 +102,9 @@ Vercel's free Hobby plan is meant for personal, non-commercial use. If Vercel ev
 
 #### How the websites are built
 
-Both websites are made by `npm run build` (`tools/build-static.js`): it copies `public/` to `dist/`, tells the page where the online database is (`--api=cloud` on Vercel, `--api=https://ourtradelink.vercel.app/` for GitHub Pages, device-only by default) and stamps the release on the app files so a browser never mixes old and new files. Your own `public/` folder is not changed. `vercel.json` tells Vercel to run that build, sends `/api/...` to the online API (region Singapore) and runs the nightly backup; `.vercelignore` keeps the shop computer's data and accounts from ever being sent to Vercel.
+Both websites are made by `npm run build` (`tools/build-static.js`): it copies `public/` to `dist/`, tells the page where the online database is (`cloud` when Vercel builds it, `--api=https://our-trade-link.vercel.app/` for GitHub Pages, and the `OTL_API` setting in the second Vercel project; device-only by default) and stamps the release on the app files so a browser never mixes old and new files. Your own `public/` folder is not changed. `vercel.json` tells Vercel to run that build, sends `/api/...` to the online API (region Singapore) and runs the nightly backup; `.vercelignore` keeps the shop computer's data and accounts from ever being sent to Vercel.
 
-**Automatic Vercel updates (one-time setup).** GitHub needs a Vercel key to tell Vercel to publish each new version (`tools/deploy-vercel.js` does this):
+**Automatic updates of the second Vercel copy (ourtradelink.vercel.app, optional).** The main address updates by itself. The second copy is in a different Vercel account that is not linked to GitHub, so GitHub needs a key of **that** account to publish each new version (`tools/deploy-vercel.js` does this):
 
 1. On vercel.com, open **Account Settings → Tokens** (https://vercel.com/account/settings/tokens). Create a token named `our-trade-link GitHub`, with **Scope** set to your Vercel team and an expiration you choose. Copy it (Vercel shows it only once).
 2. On GitHub, open this repository's **Settings → Secrets and variables → Actions → New repository secret** (https://github.com/Pulok1141/our-trade-link/settings/secrets/actions/new). Name: `VERCEL_TOKEN`, Secret: paste the token, then **Add secret**.
@@ -296,7 +296,7 @@ data/                      your shop data and accounts (created on first start, 
 
 **অ্যাকাউন্ট:** প্রথমবার খুললে **মালিকের অ্যাকাউন্ট** তৈরি করুন (জিমেইল বা মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে)। কর্মচারীরা প্রথম পাতার **অ্যাকাউন্ট খুলুন** থেকে নিজের নাম, জিমেইল/মোবাইল ও পাসওয়ার্ড দিয়ে অ্যাকাউন্ট খুলবেন, **কোনো কোড লাগবে না**। মালিক **অ্যাডমিন অ্যাকাউন্ট** পেজে সব অ্যাকাউন্ট দেখতে পান এবং অচেনা যেকোনো অ্যাকাউন্ট বন্ধ করতে পারেন। উপরের ডান কোণের অ্যাকাউন্ট বোতাম থেকে **লগ আউট** করুন। লগ আউট করলেও দোকানের সব তথ্য সংরক্ষিত থাকে; আবার সাইন ইন করলে সব আগের মতো পাবেন। কে কখন সাইন ইন করেছেন এবং কোন হিসাব কে লিখেছেন, সব **অ্যাডমিন অ্যাকাউন্ট** পেজে দেখা যায়। মালিক পাসওয়ার্ড ভুলে গেলে দোকানের কম্পিউটারে `node tools/reset-password.js <জিমেইল বা মোবাইল>` চালান।
 
-**অনলাইন ওয়েবসাইট (বিনামূল্যে, যেকোনো জায়গা থেকে):** https://pulok1141.github.io/our-trade-link/ এবং https://ourtradelink.vercel.app/ — যেকোনো মোবাইল বা কম্পিউটারের ব্রাউজারে খোলা ও ইনস্টল করা যায়, ইন্টারনেট ছাড়াও চলে। দুটি ঠিকানাই একই অনলাইন ডেটাবেস ব্যবহার করে: একবার **অ্যাকাউন্ট খুলুন** (আপনি দোকানের মালিক হবেন), তারপর যেকোনো ফোন বা কম্পিউটারে জিমেইল বা মোবাইল নম্বর দিয়ে **সাইন ইন** করলেই একই তথ্য দেখা যাবে। কর্মীদের অ্যাকাউন্ট মালিক **অ্যাডমিন অ্যাকাউন্ট → কর্মীর অ্যাকাউন্ট যোগ করুন** থেকে খোলেন। প্রতিটি ডিভাইসেও পুরো তথ্য থাকে, তাই ইন্টারনেট ছাড়াও কাজ চলে এবং ইন্টারনেট ফিরলে নিজে থেকেই অনলাইনে সংরক্ষিত হয়। প্রতি রাতে অনলাইনে একটি ব্যাকআপ তৈরি হয় এবং ৭ দিন রাখা হয়।
+**অনলাইন ওয়েবসাইট (বিনামূল্যে, যেকোনো জায়গা থেকে):** https://our-trade-link.vercel.app/ (মূল ঠিকানা), https://pulok1141.github.io/our-trade-link/ এবং https://ourtradelink.vercel.app/ — যেকোনো মোবাইল বা কম্পিউটারের ব্রাউজারে খোলা ও ইনস্টল করা যায়, ইন্টারনেট ছাড়াও চলে। তিনটি ঠিকানাই একই অনলাইন ডেটাবেস ব্যবহার করে: একবার **অ্যাকাউন্ট খুলুন** (আপনি দোকানের মালিক হবেন), তারপর যেকোনো ফোন বা কম্পিউটারে জিমেইল বা মোবাইল নম্বর দিয়ে **সাইন ইন** করলেই একই তথ্য দেখা যাবে। কর্মীদের অ্যাকাউন্ট মালিক **অ্যাডমিন অ্যাকাউন্ট → কর্মীর অ্যাকাউন্ট যোগ করুন** থেকে খোলেন। প্রতিটি ডিভাইসেও পুরো তথ্য থাকে, তাই ইন্টারনেট ছাড়াও কাজ চলে এবং ইন্টারনেট ফিরলে নিজে থেকেই অনলাইনে সংরক্ষিত হয়। প্রতি রাতে অনলাইনে একটি ব্যাকআপ তৈরি হয় এবং ৭ দিন রাখা হয়।
 
 **ভাষা ও থিম:** উপরের 🌐 বোতামে English / বাংলা, ☀/🌙 বোতামে লাইট / ডার্ক মোড।
 
