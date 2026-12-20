@@ -74,12 +74,35 @@ The same app is live, free, at two addresses:
 On every change, GitHub runs all tests first and publishes only if they pass, then publishes the same version to both addresses. The Vercel step waits for Vercel's build and checks that the website really serves the new version.
 
 - Both work on any phone or computer with a browser, install as an app (HTTPS, so phones can install it fully), and keep working with no internet once opened.
-- Free hosts only serve files and cannot run the shop server, so the websites run in **device-only mode**: accounts and shop data are saved **in that browser on that device**. Nobody else, including GitHub or Vercel, can see them.
-- **Each address keeps its own data.** A browser keeps a separate store for every website, so data entered on the GitHub address does not appear on the Vercel address, even in the same browser. Pick one address for daily work, install the app from it, and keep using it.
-- To move data between the two addresses, the shop computer or two devices, use **Settings → Download backup** on one and **Restore from backup** on the other.
-- For **live sharing between several devices**, use the shop server (section 1) on the shop computer.
+- **Online accounts: one account on every device.** Both addresses use the same online database (on Vercel). Sign in with your Gmail or mobile number on any phone or computer, at either address, and you see the same shop data. Changes from other devices arrive within about 30 seconds.
+- **Works offline too.** Every signed-in device also keeps the whole shop on the device. Without internet you can still sign in (on a device used before) and keep selling; the changes go online by themselves when the internet returns.
+- Until the online database is connected (see *Online database* below), the websites keep working in device-only mode as before.
 
-Both websites are made by `npm run build` (`tools/build-static.js`): it copies `public/` to `dist/`, switches it to device-only mode and stamps the release on the app files so a browser never mixes old and new files. Your own `public/` folder is not changed. `vercel.json` tells Vercel to run that build, and `.vercelignore` keeps your shop data and accounts from ever being sent to Vercel.
+#### Online accounts, staff and safety
+
+- **Create account** makes a **new shop** with you as the **owner**. Do this once, on any device; then just **Sign in** on your other devices.
+- **Staff** do not create accounts. The owner adds them in **Admin Accounts → Add a staff account** (name, Gmail or mobile, password). They sign in on any device and work in the same shop. If a phone is lost or someone leaves, **Turn off** signs that account out of every device at once; **Reset password** gives a temporary password.
+- **Every shop is private**: one shop's accounts can never see another shop's data. Passwords are stored only as salted scrypt hashes; sign-ins use random keys that are stored only as hashes and last 120 days. After 5 wrong passwords an account waits 15 minutes, and repeated attempts from one network are slowed down.
+- **Your data is kept in several places**: the online database, every signed-in device, and a **nightly online backup** kept for 7 days. The owner can download any of them in **Settings → Nightly online backups**, plus **Download the online copy now** at any time. **Settings → Download backup** still saves a file on the device.
+- **Data from device-only mode is not lost.** The first time you sign in online on a device that was used in device-only mode, the app offers to create your online account with the same details and then to **add this device's earlier data** to your online shop. (You can also do it later in **Settings**.)
+
+#### Online database (one-time setup, free)
+
+The online API is `api/cloud.js`, a Vercel Function. It saves data in an **Upstash Redis** database (free plan: 256 MB and 500,000 commands a month, enough for a shop with several devices). To connect it:
+
+1. On vercel.com open the **our-trade-link** project → **Storage** → **Create Database** → **Upstash for Redis** (Marketplace) → **Free** plan, region **Singapore (ap-southeast-1)**, closest to Bangladesh.
+2. Connect it to the **our-trade-link** project (all environments). Vercel adds the database address and key (`KV_REST_API_URL`, `KV_REST_API_TOKEN`) to the project by itself; nobody needs to copy them.
+3. Publish again (push any change, or **Deployments → Redeploy**). https://ourtradelink.vercel.app/api/health then shows `"ready":true`.
+
+Optional settings in Vercel (**Settings → Environment Variables**): `CRON_SECRET` (Vercel sends it with the nightly backup call, so nobody else can start it) and `OTL_ALLOWED_ORIGINS` (extra website addresses allowed to use the API, separated by commas).
+
+Vercel's free Hobby plan is meant for personal, non-commercial use. If Vercel ever asks, move the project to the Pro plan; nothing in the app changes.
+
+**Try the online version on your own computer** (pretend database in memory, nothing is sent anywhere): `npm run cloud-dev`, then open http://localhost:4100 (like the Vercel address) and http://localhost:4101 (like the GitHub address).
+
+#### How the websites are built
+
+Both websites are made by `npm run build` (`tools/build-static.js`): it copies `public/` to `dist/`, tells the page where the online database is (`--api=cloud` on Vercel, `--api=https://ourtradelink.vercel.app/` for GitHub Pages, device-only by default) and stamps the release on the app files so a browser never mixes old and new files. Your own `public/` folder is not changed. `vercel.json` tells Vercel to run that build, sends `/api/...` to the online API (region Singapore) and runs the nightly backup; `.vercelignore` keeps the shop computer's data and accounts from ever being sent to Vercel.
 
 **Automatic Vercel updates (one-time setup).** GitHub needs a Vercel key to tell Vercel to publish each new version (`tools/deploy-vercel.js` does this):
 
@@ -227,6 +250,8 @@ npm test
 - **Server and sync** (`tests/server.test.js`): sign-in required, sync push and pull, last-write-wins, rejected bad records, persistence and backups, database reset recovery, access key, live push events, path-traversal protection.
 - **Translation** (`tests/i18n.test.js`): every English text has a Bangla translation, and every word used in the app exists in both languages.
 - **Website build** (`tests/build-static.test.js`): the online copy is in device-only mode, every app file carries the release stamp, all other files are copied unchanged, and your own `public/` folder is never touched.
+- **Online accounts and sync** (`tests/cloud.test.js`, with a pretend database): a new account makes a private shop; sign-in from several devices; newest change wins; quiet checks cost one database command; one shop can never read or write another; staff added, turned off (signed out everywhere) and reset by the owner only; password change ends other sign-ins; wrong-password lockout and slowing repeated attempts; large shops sent in pages with Bangla text intact; bad input refused; only the two websites may call it; nightly backups kept 7 days.
+- **All scripts parse** (`tests/syntax.test.js`): a typo in any app or API file fails the tests before it can be published.
 - **Vercel publishing** (`tests/deploy-vercel.test.js`): with no key it changes nothing; it publishes the exact commit from this repository, waits for the build and checks the live site; build failures, a missing project or a refused key are reported, and the key never appears in an address or a message.
 
 ---
@@ -240,6 +265,8 @@ lib/accounts.js            admin accounts: sign-up, sign-in, sessions, sign-in h
 tools/reset-password.js    owner password recovery (run on the shop PC)
 tools/make-icons.js        regenerates the app icons and otl.ico (npm run icons)
 tools/build-static.js      makes the website copy in dist/ for GitHub Pages and Vercel (npm run build)
+tools/cloud-dev.js         the online version on this computer with a pretend database (npm run cloud-dev)
+api/cloud.js               the online API on Vercel (accounts, sync, nightly backups), using api/_lib/*
 tools/deploy-vercel.js     publishes each new version on Vercel (run by GitHub after the tests pass)
 public/index.html          app shell
 public/js/calc.js          calculation engine (stock, dues, ageing, totals): pure, tested
@@ -254,7 +281,7 @@ public/sw.js               service worker (offline app)
 tests/                     automated tests (npm test)
 GITHUB_GUIDE.md            how to upload this project to your own GitHub repository
 .github/workflows/pages.yml  runs the tests, then publishes the website to GitHub Pages and Vercel
-vercel.json                Vercel settings (runs tools/build-static.js, publishes dist/)
+vercel.json                Vercel settings (build, /api/ route, Singapore region, nightly backup)
 .vercelignore              files never sent to Vercel (shop data, accounts)
 data/                      your shop data and accounts (created on first start, never uploaded)
 ```
@@ -269,7 +296,7 @@ data/                      your shop data and accounts (created on first start, 
 
 **অ্যাকাউন্ট:** প্রথমবার খুললে **মালিকের অ্যাকাউন্ট** তৈরি করুন (জিমেইল বা মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে)। কর্মচারীরা প্রথম পাতার **অ্যাকাউন্ট খুলুন** থেকে নিজের নাম, জিমেইল/মোবাইল ও পাসওয়ার্ড দিয়ে অ্যাকাউন্ট খুলবেন, **কোনো কোড লাগবে না**। মালিক **অ্যাডমিন অ্যাকাউন্ট** পেজে সব অ্যাকাউন্ট দেখতে পান এবং অচেনা যেকোনো অ্যাকাউন্ট বন্ধ করতে পারেন। উপরের ডান কোণের অ্যাকাউন্ট বোতাম থেকে **লগ আউট** করুন। লগ আউট করলেও দোকানের সব তথ্য সংরক্ষিত থাকে; আবার সাইন ইন করলে সব আগের মতো পাবেন। কে কখন সাইন ইন করেছেন এবং কোন হিসাব কে লিখেছেন, সব **অ্যাডমিন অ্যাকাউন্ট** পেজে দেখা যায়। মালিক পাসওয়ার্ড ভুলে গেলে দোকানের কম্পিউটারে `node tools/reset-password.js <জিমেইল বা মোবাইল>` চালান।
 
-**অনলাইন ওয়েবসাইট (বিনামূল্যে, যেকোনো জায়গা থেকে):** https://pulok1141.github.io/our-trade-link/ এবং https://ourtradelink.vercel.app/ — যেকোনো মোবাইল বা কম্পিউটারের ব্রাউজারে খোলা ও ইনস্টল করা যায়, ইন্টারনেট ছাড়াও চলে। ওয়েবসাইটে তথ্য সেই ডিভাইসের ব্রাউজারেই সংরক্ষিত থাকে, এবং দুটি ঠিকানার তথ্য আলাদা থাকে; তাই প্রতিদিনের কাজের জন্য একটি ঠিকানা বেছে নিয়ে সেখান থেকেই অ্যাপ ইনস্টল করুন; অন্য ডিভাইসে নিতে **সেটিংস → ব্যাকআপ ডাউনলোড** ও **ব্যাকআপ থেকে রিস্টোর** ব্যবহার করুন। একাধিক ডিভাইসে লাইভ শেয়ারের জন্য দোকানের কম্পিউটারের সার্ভার ব্যবহার করুন।
+**অনলাইন ওয়েবসাইট (বিনামূল্যে, যেকোনো জায়গা থেকে):** https://pulok1141.github.io/our-trade-link/ এবং https://ourtradelink.vercel.app/ — যেকোনো মোবাইল বা কম্পিউটারের ব্রাউজারে খোলা ও ইনস্টল করা যায়, ইন্টারনেট ছাড়াও চলে। দুটি ঠিকানাই একই অনলাইন ডেটাবেস ব্যবহার করে: একবার **অ্যাকাউন্ট খুলুন** (আপনি দোকানের মালিক হবেন), তারপর যেকোনো ফোন বা কম্পিউটারে জিমেইল বা মোবাইল নম্বর দিয়ে **সাইন ইন** করলেই একই তথ্য দেখা যাবে। কর্মীদের অ্যাকাউন্ট মালিক **অ্যাডমিন অ্যাকাউন্ট → কর্মীর অ্যাকাউন্ট যোগ করুন** থেকে খোলেন। প্রতিটি ডিভাইসেও পুরো তথ্য থাকে, তাই ইন্টারনেট ছাড়াও কাজ চলে এবং ইন্টারনেট ফিরলে নিজে থেকেই অনলাইনে সংরক্ষিত হয়। প্রতি রাতে অনলাইনে একটি ব্যাকআপ তৈরি হয় এবং ৭ দিন রাখা হয়।
 
 **ভাষা ও থিম:** উপরের 🌐 বোতামে English / বাংলা, ☀/🌙 বোতামে লাইট / ডার্ক মোড।
 

@@ -2,9 +2,11 @@
  * Our Trade Link — Offline-first data store + live sync
  *
  * Every record lives in IndexedDB on this device (localStorage fallback), so the app works
- * with no internet. When the Our Trade Link server is reachable, changes are pushed/pulled
- * automatically (last-write-wins per record) and other devices are notified instantly via
- * Server-Sent Events. Other open tabs on the same device are kept in step with BroadcastChannel.
+ * with no internet. Changes are pushed/pulled automatically (last-write-wins per record) with:
+ *  - the online database ("cloud"): sign in from any phone or computer, each shop's data private;
+ *    every shop has its own database on the device, so two shops never mix on one device;
+ *  - or the shop computer on the same Wi-Fi ("lan"), which also tells devices instantly (Server-Sent Events).
+ * Without either ("local") everything stays on this device. Other open tabs are kept in step with BroadcastChannel.
  */
 (function (root) {
   'use strict';
@@ -14,6 +16,8 @@
   var DB_VERSION = 1;
   var LS_KEY = 'otl:db';
   var KEY_STORAGE = 'otl:key';
+  var LS_CLOUD = 'otl:cloud-state';   // "ready" once the online database has answered on this device
+  var MAX_SEND = 300;                 // records per upload (bigger outboxes go in several rounds)
 
   var state = {};
   COLS.forEach(function (c) { state[c] = new Map(); });
@@ -25,28 +29,44 @@
   var version = 0;
   var snapshotCache = null;
   var snapshotVersion = -1;
+  var currentShop = null;  // online shop whose data is open (null = this device's own data)
+  var openGen = 0;         // changes every time another database is opened
 
   /**
-   * Is there a shop server behind this page? Not when the file is opened directly, and not on a
-   * static website such as GitHub Pages (marked by <meta name="otl-server" content="none"> or a
-   * *.github.io address). Then everything is saved on this device only, with no sync.
+   * Where does this page sync to? <meta name="otl-server" content="...">:
+   *   "auto"        the shop computer that served the page (LAN), except on *.github.io
+   *   "none"        nowhere: everything is saved on this device only
+   *   "cloud"       the online API at this same address (/api/...)
+   *   "https://..." the online API at that address (used by the GitHub Pages copy)
+   * A page opened directly as a file never syncs.
    */
-  function detectServer() {
-    if (!/^https?:$/.test(location.protocol)) return false;
+  function readConfig() {
+    if (!/^https?:$/.test(location.protocol)) return { kind: 'local', base: '' };
     var m = root.document && document.querySelector('meta[name="otl-server"]');
-    if (m && m.getAttribute('content') === 'none') return false;
-    if (/\.github\.io$/i.test(location.hostname)) return false;
-    return true;
+    var c = String((m && m.getAttribute('content')) || 'auto').trim();
+    if (c === 'none') return { kind: 'local', base: '' };
+    if (c === 'cloud') return { kind: 'cloud', base: '' };
+    if (/^https?:\/\/[^\s]+$/i.test(c)) return { kind: 'cloud', base: c.replace(/\/*$/, '/') };
+    if (/\.github\.io$/i.test(location.hostname)) return { kind: 'local', base: '' };
+    return { kind: 'lan', base: '' };
   }
-  var canServer = detectServer();
+  var CFG = readConfig();
+  var mode = CFG.kind === 'cloud' ? 'cloud' : CFG.kind; // settled in init() for the cloud
+  var canServer = mode !== 'local';
   var status = { mode: canServer ? 'connecting' : 'local', pending: 0, lastSync: 0, syncing: false, storage: 'indexeddb' };
   var serverSeen = false;
   var syncing = false;
+  var syncDone = null;
   var inited = false;
   var syncAgain = false;
   var syncTimer = null;
   var events = null;
   var channel = null;
+  var lastActivity = Date.now();
+
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { /* ignore */ } }
+  function api(path) { return CFG.base + path; }
 
   /* ---------------- utilities ---------------- */
 
@@ -65,15 +85,34 @@
 
   /* ---------------- storage adapters ---------------- */
 
+  /** Database names on this device: this device's own data, or one online shop's copy. */
+  function dbNameFor(shopId) { return shopId ? 'otl-shop-' + shopId : DB_NAME; }
+  function lsKeyFor(shopId) { return shopId ? LS_KEY + ':' + shopId : LS_KEY; }
+
+  function makeIDB(dbName) {
+    var a = Object.create(IDBAdapter);
+    a.dbName = dbName;
+    a.db = null;
+    return a;
+  }
+  function makeLS(key) {
+    var a = Object.create(LSAdapter);
+    a.key = key;
+    a.data = null;
+    return a;
+  }
+
   var IDBAdapter = {
     name: 'indexeddb',
     db: null,
+    dbName: DB_NAME,
+    close: function () { try { if (this.db) this.db.close(); } catch (e) { /* ignore */ } this.db = null; },
     open: function () {
       var self = this;
       return new Promise(function (resolve, reject) {
         if (!root.indexedDB) return reject(new Error('no indexedDB'));
         var r;
-        try { r = indexedDB.open(DB_NAME, DB_VERSION); } catch (e) { return reject(e); }
+        try { r = indexedDB.open(self.dbName, DB_VERSION); } catch (e) { return reject(e); }
         r.onupgradeneeded = function () {
           var d = r.result;
           if (!d.objectStoreNames.contains('records')) d.createObjectStore('records', { keyPath: 'k' });
@@ -117,8 +156,10 @@
   var LSAdapter = {
     name: 'localstorage',
     data: null,
+    key: LS_KEY,
+    close: function () { this.data = null; },
     open: function () {
-      var raw = localStorage.getItem(LS_KEY);
+      var raw = localStorage.getItem(this.key);
       this.data = raw ? JSON.parse(raw) : { records: {}, meta: null, outbox: {} };
       return Promise.resolve();
     },
@@ -133,7 +174,7 @@
       (w.outboxAdd || []).forEach(function (k) { d.outbox[k] = 1; });
       (w.outboxDel || []).forEach(function (k) { delete d.outbox[k]; });
       if (w.meta) d.meta = w.meta;
-      localStorage.setItem(LS_KEY, JSON.stringify(d));
+      localStorage.setItem(this.key, JSON.stringify(d));
       return Promise.resolve();
     },
     outboxKeys: function () { return Promise.resolve(Object.keys(this.data.outbox)); }
@@ -238,9 +279,10 @@
     try { channel.postMessage({ type: 'records', items: writes }); } catch (e) { /* ignore */ }
   }
 
-  function setupChannel() {
+  function setupChannel(dbName) {
     if (!root.BroadcastChannel) return;
-    channel = new BroadcastChannel('otl-sync');
+    if (channel) { try { channel.close(); } catch (e) { /* ignore */ } }
+    channel = new BroadcastChannel(dbName === DB_NAME ? 'otl-sync' : 'otl-sync:' + dbName); // tabs of other shops never mix
     channel.onmessage = function (ev) {
       var m = ev.data || {};
       if (m.type !== 'records') return;
@@ -262,6 +304,7 @@
   /* signed-in account: token for the server, id stamped on every change */
   var authToken = '';
   var actor = null;
+  function tokenShop(tok) { var m = /^(s[0-9a-f]{16})\./.exec(tok || ''); return m ? m[1] : null; }
   function setAuth(token, userId) {
     var changed = (token || '') !== authToken;
     authToken = token || '';
@@ -278,14 +321,14 @@
 
   function headers() {
     var h = { 'Content-Type': 'application/json' };
-    var k = accessKey();
+    var k = mode === 'lan' ? accessKey() : '';
     if (k) h['X-OTL-Key'] = k;
     if (authToken) h.Authorization = 'Bearer ' + authToken;
     return h;
   }
 
   function scheduleSync(ms) {
-    if (!canServer) return;
+    if (!canServer || !inited) return;
     clearTimeout(syncTimer);
     syncTimer = setTimeout(sync, ms == null ? 500 : ms);
   }
@@ -298,37 +341,47 @@
   }
 
   function sync() {
-    if (!canServer || !inited) return Promise.resolve(false);
+    if (!canServer || !inited || !adapter) return Promise.resolve(false);
     if (syncing) { syncAgain = true; return Promise.resolve(false); }
     if (!authToken) {
       // signed in on this device without the server (offline): check if the server is back
-      return fetchTimeout('api/health', { cache: 'no-store' }, 6000).then(function (r) {
+      return fetchTimeout(api('api/health'), { cache: 'no-store' }, 6000).then(function (r) {
         if (!authToken) setStatus({ mode: r.ok ? 'auth' : 'offline', authReason: 'signin', syncing: false });
       }, function () {
         if (!authToken) setStatus({ mode: serverSeen || meta.dbId ? 'offline' : 'local', syncing: false });
       }).then(function () { return false; });
     }
-    var tokenUsed = authToken;
+    if (mode === 'cloud' && tokenShop(authToken) !== currentShop) {
+      // the data open on this device belongs to another shop: never mix two shops
+      setStatus({ mode: 'auth', authReason: 'signin', syncing: false });
+      return Promise.resolve(false);
+    }
+    var tokenUsed = authToken, gen = openGen, store = adapter;
     if (root.navigator && navigator.onLine === false && serverSeen) {
       setStatus({ mode: 'offline', syncing: false });
       return Promise.resolve(false);
     }
     syncing = true;
+    var finished;
+    syncDone = new Promise(function (res) { finished = res; });
     setStatus({ syncing: true });
-    var sent = [];
-    return adapter.outboxKeys().then(function (stored) {
+    var sent = [], moreToSend = false;
+    function superseded() { var e = new Error('superseded'); e.superseded = true; return e; }
+    return store.outboxKeys().then(function (stored) {
+      if (gen !== openGen) throw superseded();
       stored.forEach(function (k) { outbox.add(k); });
       outbox.forEach(function (k) {
+        if (sent.length >= MAX_SEND) { moreToSend = true; return; }
         var p = splitKey(k);
         var rec = state[p[0]] && state[p[0]].get(p[1]);
         if (rec) sent.push({ col: p[0], rec: rec });
       });
-      return fetchTimeout('api/sync', {
+      return fetchTimeout(api('api/sync'), {
         method: 'POST',
         headers: headers(),
         cache: 'no-store',
         body: JSON.stringify({ sinceRev: meta.lastRev, dbId: meta.dbId, deviceId: meta.deviceId, changes: sent })
-      }, 20000);
+      }, 25000);
     }).then(function (res) {
       if (res.status === 401) {
         return res.json().catch(function () { return {}; }).then(function (j) {
@@ -338,6 +391,7 @@
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.json();
     }).then(function (data) {
+      if (gen !== openGen) throw superseded();
       if (!data || data.ok !== true) throw new Error('bad response');
       var outboxDel = [];
       sent.forEach(function (x) {
@@ -360,33 +414,38 @@
       });
       var outboxAdd = [];
       if (data.reset) {
-        // server database is new or was replaced: upload everything this device knows
+        // the server's data is new or was replaced: upload everything this device knows
         COLS.forEach(function (c) { state[c].forEach(function (r) { var k = keyOf(c, r.id); outbox.add(k); outboxAdd.push(k); }); });
         syncAgain = true;
       }
+      if (data.more || moreToSend) syncAgain = true; // more to download or upload: next round straight away
       meta.lastRev = data.rev;
       meta.dbId = data.dbId;
       meta.lastSync = Date.now();
       serverSeen = true;
-      return adapter.write({ records: applied, outboxDel: outboxDel, outboxAdd: outboxAdd, meta: Object.assign({}, meta) }).then(function () {
+      return store.write({ records: applied, outboxDel: outboxDel, outboxAdd: outboxAdd, meta: Object.assign({}, meta) }).then(function () {
+        if (gen !== openGen) return false;
         if (applied.length) { notify('remote', applied); broadcastTabs(applied); }
         ensureEvents();
         setStatus({ mode: 'online', lastSync: meta.lastSync, syncing: false });
         return true;
       });
     }).catch(function (e) {
+      if (e && e.superseded) return false;
       if (e && e.auth && tokenUsed !== authToken) { syncAgain = true; return false; } // signed in/out while this was running
       if (e && e.auth) setStatus({ mode: 'auth', authReason: e.reason, syncing: false });
       else setStatus({ mode: serverSeen || meta.dbId ? 'offline' : 'local', syncing: false });
       return false;
     }).finally(function () {
       syncing = false;
+      finished();
       if (syncAgain) { syncAgain = false; scheduleSync(200); }
     });
   }
 
   function ensureEvents() {
-    if (events || !root.EventSource || !canServer || !authToken) return;
+    // instant updates come from the shop computer only; the online version checks every 30 seconds instead
+    if (events || mode !== 'lan' || !root.EventSource || !authToken) return;
     var k = accessKey();
     events = new EventSource('api/events?token=' + encodeURIComponent(authToken) + (k ? '&key=' + encodeURIComponent(k) : ''));
     events.addEventListener('rev', function (ev) {
@@ -440,28 +499,78 @@
     return saveMany(items);
   }
 
-  /* ---------------- init ---------------- */
+  /* ---------------- init, and switching between shops ---------------- */
 
-  function init() {
-    return IDBAdapter.open().then(function () { adapter = IDBAdapter; }, function () {
-      adapter = LSAdapter;
-      return LSAdapter.open();
-    }).then(function () {
-      status.storage = adapter.name;
-      return adapter.loadAll();
+  /** Is the online database set up? Asked once per page load (the answer is remembered for offline starts). */
+  function checkCloud(ms) {
+    return fetchTimeout(api('api/health'), { cache: 'no-store' }, ms).then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (j) {
+      if (j && j.cloud && j.ready) { lsSet(LS_CLOUD, 'ready'); return 'ready'; }
+      if (j && j.cloud && j.ready === false) return 'not-ready';
+      return 'unknown';
+    }, function () { return 'unknown'; });
+  }
+
+  function decideCloud() {
+    if (lsGet(LS_CLOUD) === 'ready') {
+      checkCloud(8000); // used here before: start at once (also offline), refresh the note in the background
+      return Promise.resolve('cloud');
+    }
+    // never reached the online database from this device: until it answers, keep working on this device only
+    return checkCloud(6000).then(function (st) { return st === 'ready' ? 'cloud' : 'local'; });
+  }
+
+  function savedSessionShop() {
+    try {
+      var s = JSON.parse(localStorage.getItem('otl:session') || 'null');
+      return s && s.cloud && s.shop && /^s[0-9a-f]{16}$/.test(s.shop.id) ? s.shop.id : null;
+    } catch (e) { return null; }
+  }
+
+  /** Open this device's own database (shopId null) or one online shop's copy. */
+  function openDb(shopId) {
+    var name = dbNameFor(shopId);
+    var gen = ++openGen;
+    if (adapter) adapter.close();
+    adapter = null;
+    COLS.forEach(function (c) { state[c] = new Map(); });
+    outbox = new Set();
+    meta = { k: 'meta', deviceId: '', lastRev: 0, dbId: null };
+    serverSeen = false;
+    var idb = makeIDB(name);
+    return idb.open().then(function () { return idb; }, function () {
+      var ls = makeLS(lsKeyFor(shopId));
+      return ls.open().then(function () { return ls; });
+    }).then(function (a) {
+      if (gen !== openGen) { a.close(); throw new Error('superseded'); }
+      adapter = a;
+      status.storage = a.name;
+      return a.loadAll();
     }).then(function (loaded) {
       loaded.records.forEach(function (x) { if (state[x.col]) state[x.col].set(x.rec.id, x.rec); });
       (loaded.outbox || []).forEach(function (k) { outbox.add(k); });
       if (loaded.meta) meta = Object.assign(meta, loaded.meta);
-      if (meta.lastSync) status.lastSync = meta.lastSync;
-      if (!meta.deviceId) {
-        meta.deviceId = uid();
-        return adapter.write({ meta: Object.assign({}, meta) });
-      }
-    }).then(function () {
+      currentShop = shopId;
+      status.lastSync = meta.lastSync || 0;
       version++;
+      setupChannel(name);
+      var changed = false;
+      if (!meta.deviceId) { meta.deviceId = uid(); changed = true; }
+      if (shopId && !meta.dbId) { meta.dbId = shopId; changed = true; } // this copy belongs to that shop only
+      if (changed) return adapter.write({ meta: Object.assign({}, meta) });
+    });
+  }
+
+  function init() {
+    var decided = CFG.kind === 'cloud' ? decideCloud() : Promise.resolve(CFG.kind);
+    return decided.then(function (m) {
+      mode = m;
+      canServer = mode !== 'local';
+      status.mode = canServer ? 'connecting' : 'local';
+      return openDb(mode === 'cloud' ? savedSessionShop() : null);
+    }).then(function () {
       inited = true;
-      setupChannel();
       if (root.navigator && navigator.storage && navigator.storage.persist) {
         navigator.storage.persist().catch(function () { /* ignore */ });
       }
@@ -469,10 +578,49 @@
         root.addEventListener('online', function () { scheduleSync(100); });
         root.addEventListener('offline', function () { setStatus({ mode: serverSeen ? 'offline' : status.mode }); });
         document.addEventListener('visibilitychange', function () { if (!document.hidden) scheduleSync(100); });
-        setInterval(function () { scheduleSync(0); }, 20000);
+        ['pointerdown', 'keydown'].forEach(function (ev) { document.addEventListener(ev, function () { lastActivity = Date.now(); }, { passive: true, capture: true }); });
+        setInterval(function () {
+          if (mode === 'cloud') {
+            // online version: check every 30 s while the app is on screen; every 2 minutes when nobody is using it
+            if (document.hidden) return;
+            if (Date.now() - lastActivity > 10 * 60000 && Date.now() - (status.lastSync || 0) < 120000) return;
+          }
+          scheduleSync(0);
+        }, mode === 'cloud' ? 30000 : 20000);
         scheduleSync(50);
       }
       setStatus({});
+    });
+  }
+
+  /** After signing in to an online shop: open that shop's copy on this device (other shops stay apart). */
+  function useShop(shopId) {
+    var target = mode === 'cloud' && shopId ? shopId : null;
+    if (adapter && target === currentShop) return Promise.resolve(false);
+    clearTimeout(syncTimer);
+    reconnectEvents();
+    return (syncing && syncDone ? syncDone : Promise.resolve()).then(function () {
+      return openDb(target);
+    }).then(function () {
+      notify('reset');
+      setStatus({ lastSync: status.lastSync });
+      return true;
+    });
+  }
+
+  /** Records kept in this device's own database (device-only mode), e.g. to add them to an online shop. */
+  function deviceData() {
+    if (currentShop === null && adapter) {
+      var out = [];
+      COLS.forEach(function (c) { state[c].forEach(function (r) { out.push({ col: c, rec: r }); }); });
+      return Promise.resolve(out);
+    }
+    var idb = makeIDB(DB_NAME);
+    return idb.open().then(function () {
+      return idb.loadAll().then(function (l) { idb.close(); return l.records; });
+    }, function () {
+      var ls = makeLS(LS_KEY);
+      return ls.open().then(function () { return ls.loadAll(); }).then(function (l) { return l.records; });
     });
   }
 
@@ -492,6 +640,11 @@
     syncNow: function () { return sync(); },
     setAuth: setAuth,
     serverAvailable: function () { return canServer; },
+    mode: function () { return mode; },
+    apiBase: function () { return CFG.base; },
+    useShop: useShop,
+    currentShop: function () { return currentShop; },
+    deviceData: deviceData,
     exportAll: exportAll,
     importAll: importAll,
     accessKey: accessKey,

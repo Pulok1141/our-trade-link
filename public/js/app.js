@@ -1770,6 +1770,40 @@
 
   function SettingsView() {
     var root = null;
+
+    /* online version: nightly copies kept online (owner), and adding data saved earlier on this device */
+    function cloudBackupsCard() {
+      var s = A.session();
+      var owner = !!(s && s.user && s.user.role === 'owner');
+      var canMove = A.deviceOnlyUsers().length > 0;
+      return '<section class="card"><div class="card-head"><h2>' + icon('shield') + T('cloud_backups') + '</h2></div>' +
+        '<p class="muted">' + T('cloud_backups_desc') + '</p>' +
+        (owner ? '<div data-cloud-backups><p class="muted">' + T('loading') + '</p></div>' +
+          '<div class="row-actions"><button type="button" class="btn btn-ghost btn-sm" data-cloud-now>' + icon('download') + T('cloud_backup_now') + '</button></div>'
+          : '<p class="hint">' + T('cloud_backups_owner') + '</p>') +
+        (canMove ? '<div class="row-actions"><button type="button" class="btn btn-soft btn-sm" data-move-device>' + icon('upload') + T('move_btn') + '</button></div>' : '') +
+        '</section>';
+    }
+
+    function loadCloudBackups() {
+      var box = root && root.querySelector('[data-cloud-backups]');
+      if (!box) return;
+      A.onlineBackups().then(function (r) {
+        var list = r.backups || [];
+        box.innerHTML = list.length ? '<div class="table-wrap"><table class="table mini"><tbody>' + list.map(function (b) {
+          return '<tr><td><b>' + esc(U.date(b.day)) + '</b></td><td>' + T('backup_records', { n: U.loc(b.records) }) + '</td>' +
+            '<td class="r"><button type="button" class="btn btn-ghost btn-sm" data-cloud-day="' + esc(b.day) + '">' + icon('download') + T('backup_download') + '</button></td></tr>';
+        }).join('') + '</tbody></table></div>' : '<p class="muted">' + T('cloud_backups_none') + '</p>';
+      }, function (e) { box.innerHTML = '<p class="muted">' + esc(authErrorText(e)) + '</p>'; });
+    }
+
+    function downloadCloud(day, btn) {
+      if (btn) btn.disabled = true;
+      A.onlineBackupFile(day).then(function (obj) {
+        U.downloadFile('our-trade-link-' + (day ? 'backup-' + day : 'online-copy-' + today()) + '.json', JSON.stringify(obj, null, 1), 'application/json');
+      }, function (e) { U.toast(authErrorText(e), 'error'); }).then(function () { if (btn) btn.disabled = false; });
+    }
+
     function syncBlock() {
       var st = S.status();
       if (!S.serverAvailable()) {
@@ -1811,9 +1845,10 @@
         (S.serverAvailable()
           ? '<section class="card"><div class="card-head"><h2>' + icon('cloud') + T('set_sync') + '</h2><button type="button" class="btn btn-soft btn-sm" data-sync>' + icon('refresh') + T('sync_now') + '</button></div>' +
             '<div data-sync-block>' + syncBlock() + '</div>' +
-            '<form class="key-row" data-key novalidate>' + field('access_key', '<input class="input" type="password" name="key" value="' + esc(S.accessKey()) + '" autocomplete="off">', false, '', T('access_key_desc')) +
-            '<button type="submit" class="btn btn-ghost">' + T('save') + '</button></form></section>'
+            (S.mode() === 'lan' ? '<form class="key-row" data-key novalidate>' + field('access_key', '<input class="input" type="password" name="key" value="' + esc(S.accessKey()) + '" autocomplete="off">', false, '', T('access_key_desc')) +
+            '<button type="submit" class="btn btn-ghost">' + T('save') + '</button></form>' : '') + '</section>'
           : '<section class="card"><div class="card-head"><h2>' + icon('cloud') + T('set_device_storage') + '</h2></div><div data-sync-block>' + syncBlock() + '</div></section>') +
+        (S.mode() === 'cloud' ? cloudBackupsCard() : '') +
 
         '<section class="card"><div class="card-head"><h2>' + icon('download') + T('set_backup') + '</h2></div><p class="muted">' + T('backup_desc') + '</p>' +
         '<div class="btn-row"><button type="button" class="btn btn-primary" data-backup>' + icon('download') + T('backup_download') + '</button>' +
@@ -1875,6 +1910,14 @@
           });
         };
         reader.readAsText(file);
+      });
+      if (el.querySelector('[data-cloud-backups]')) loadCloudBackups();
+      el.addEventListener('click', function (e) {
+        var day = e.target.closest('[data-cloud-day]');
+        if (day) downloadCloud(day.getAttribute('data-cloud-day'), day);
+        var now = e.target.closest('[data-cloud-now]');
+        if (now) downloadCloud('', now);
+        if (e.target.closest('[data-move-device]')) offerDeviceData(A.session(), true);
       });
       el.querySelector('[data-demo]').addEventListener('click', loadDemo);
       el.querySelector('[data-demo-remove]').addEventListener('click', removeDemo);
@@ -2155,11 +2198,12 @@
         if (bad) { err.textContent = t(bad); err.hidden = false; return; }
         err.hidden = true;
         btn.disabled = true; btn.classList.add('loading');
-        (isSignup ? A.signup(val) : A.login(val)).then(function (s) {
-          U.toast(t(isSignup ? 'auth_welcome_new' : 'auth_welcome', { name: s.user.name }), 'success');
+        function welcome(s, isNew) {
+          U.toast(t(isNew ? 'auth_welcome_new' : 'auth_welcome', { name: s.user.name }), 'success');
           root.innerHTML = '';
-          startApp(s);
-        }).catch(function (e2) {
+          enterApp(s);
+        }
+        function showError(e2) {
           if (e2.code === 'err_access_key') { keep(); st.server = Object.assign({}, st.server, { needKey: true }); render(); }
           btn = root.querySelector('[data-submit]');
           btn.disabled = false; btn.classList.remove('loading');
@@ -2168,6 +2212,18 @@
           err.textContent = isSignup && e2.code === 'err_offline' ? t('err_signup_offline')
             : noAccounts ? t(st.server.local ? 'err_no_accounts_device' : 'err_no_accounts_server') : authErrorText(e2);
           err.hidden = false;
+        }
+        (isSignup ? A.signup(val) : A.login(val)).then(function (s) { welcome(s, isSignup); }).catch(function (e2) {
+          if (!(S.mode() === 'cloud' && !isSignup && e2.code === 'err_login')) return showError(e2);
+          // not an online account: was it made earlier in device-only mode on this device? Offer to move it online.
+          return A.deviceOnlyAccount(val).then(function (u) {
+            if (!u) return showError(e2);
+            return U.confirmBox(t('move_account_desc', { id: u.identifier }), { title: t('move_account_title'), okText: t('move_account_ok') }).then(function (ok) {
+              if (!ok) return showError(e2);
+              return A.signup({ name: u.name, identifier: val.identifier, password: val.password, confirm: val.password })
+                .then(function (s) { welcome(s, true); }, showError);
+            });
+          });
         });
       });
       setTimeout(function () {
@@ -2205,13 +2261,77 @@
 
   var authGen = 0; // which sign-in screen is current (old ones stop checking)
 
+  /** Online version: open the signed-in shop's own data on this device first (shops never mix), then start. */
+  function enterApp(s) {
+    return S.useShop(s.cloud && s.shop ? s.shop.id : null).then(function () {
+      startApp(s);
+      if (s.cloud) setTimeout(function () { offerDeviceData(s, false); }, 600);
+    }, function (e) {
+      console.error(e);
+      U.toast(t('storage_error'), 'error');
+    });
+  }
+
+  /** Does a saved sign-in belong to the way this page syncs now? (e.g. a device-only sign-in after the online database was connected) */
+  function sessionFits(s) {
+    var m = S.mode();
+    if (m === 'cloud') return !!(s.cloud && s.shop && S.currentShop() === s.shop.id);
+    if (m === 'lan') return !s.cloud && s.mode !== 'local';
+    return s.mode === 'local';
+  }
+
+  /* ---------- moving data saved earlier in device-only mode into the online shop ---------- */
+
+  var LS_MOVED = 'otl:device-data-moved', LS_MOVE_LATER = 'otl:device-data-later';
+  function readJson(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
+  function writeJson(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* ignore */ } }
+
+  function offerDeviceData(s, force) {
+    if (!s || !s.cloud || !s.shop || S.currentShop() !== s.shop.id) return;
+    if (!force && ((readJson(LS_MOVED) || {}).at || (readJson(LS_MOVE_LATER) || {})[s.shop.id])) return;
+    S.deviceData().then(function (list) {
+      // real entries only: not the built-in starting products, not demo data, not deleted ones,
+      // and only what this shop does not already have in a newer version
+      var items = (list || []).filter(function (x) {
+        if (!x || !x.rec || S.COLS.indexOf(x.col) < 0 || x.rec.deleted || x.rec.demo || !((x.rec.updatedAt || 0) > 1)) return false;
+        var cur = S.getRaw(x.col, x.rec.id);
+        return !cur || (cur.updatedAt || 0) < x.rec.updatedAt;
+      });
+      if (!items.length) { if (force) U.toast(t('move_none'), 'info'); return; }
+      function count(c) { return items.filter(function (x) { return x.col === c; }).length; }
+      var msg = t('move_desc', { c: U.loc(count('customers')), s: U.loc(count('sales')), p: U.loc(count('purchases')), n: U.loc(items.length), shop: s.shop.name || t('app_name') });
+      U.confirmBox(msg, { title: t('move_title'), okText: t('move_ok'), cancelText: t('move_later') }).then(function (ok) {
+        if (!ok) {
+          var later = readJson(LS_MOVE_LATER) || {};
+          later[s.shop.id] = Date.now();
+          writeJson(LS_MOVE_LATER, later);
+          return;
+        }
+        if (S.currentShop() !== s.shop.id) return;
+        // "entered by" the device-only account of this same person becomes their online account
+        var map = {};
+        A.deviceOnlyUsers().forEach(function (u) { if (u.identifier === s.user.identifier) map[u.id] = s.user.id; });
+        var batch = items.map(function (x) {
+          var rec = JSON.parse(JSON.stringify(x.rec));
+          ['createdBy', 'updatedBy', 'deletedBy'].forEach(function (f) { if (rec[f] && map[rec[f]]) rec[f] = map[rec[f]]; });
+          return { col: x.col, rec: rec };
+        });
+        S.saveMany(batch, { keepTime: true });
+        writeJson(LS_MOVED, { shop: s.shop.id, at: Date.now(), n: batch.length });
+        U.toast(t('move_done', { n: U.loc(batch.length) }), 'success');
+        S.syncNow();
+      });
+    }, function (e) { console.error(e); });
+  }
+
   function startApp(s) {
     signedIn = true;
     S.setAuth(s.token, s.user.id);
     document.body.classList.remove('auth-mode');
     var ar = document.getElementById('auth-root');
     if (ar) ar.innerHTML = '';
-    if (!appStarted) { appStarted = true; seedDefaults(); }
+    appStarted = true;
+    seedDefaults(); // only adds what is missing (each online shop has its own data)
     renderShell();
     route();
     if (s.token) {
@@ -2425,8 +2545,16 @@
         '<div><dt>' + T('acct_entries') + '</dt><dd>' + U.loc(mine.entries) + '</dd></div>' +
         '<div><dt>' + T('acct_sales_by') + '</dt><dd>' + U.loc(mine.sales) + ' · ' + money(mine.salesAmt) + '</dd></div></dl></section>';
 
+      var cloud = A.isCloud();
       h += '<section class="card code-card"><div class="card-head"><h2>' + icon('shield') + T('acct_how_title') + '</h2></div><p class="muted">' + T('acct_how_desc') + '</p>' +
-        (L2.isOwner ? '<p class="hint">' + T('acct_how_owner') + '</p>' : '') + '</section>';
+        (L2.isOwner ? '<p class="hint">' + T('acct_how_owner') + '</p>' : cloud ? '<p class="hint">' + T('acct_how_staff') + '</p>' : '') +
+        (cloud && L2.isOwner && !L2.cached ? '<form class="grid add-staff" data-add-staff novalidate><h3>' + icon('plus') + T('acct_add_title') + '</h3>' +
+          field('full_name', '<input class="input" name="name" maxlength="60" autocomplete="off" required placeholder="' + T('full_name_ph') + '">', true) +
+          field('gmail_or_mobile', '<input class="input" name="identifier" autocomplete="off" required placeholder="name@gmail.com · 01XXXXXXXXX">', true) +
+          field('password', pwInput('password', 'new-password'), true, '', T('acct_add_pw_hint')) +
+          '<div class="form-errors" data-err role="alert" hidden></div>' +
+          '<div><button type="submit" class="btn btn-primary">' + icon('plus') + T('acct_add_btn') + '</button></div></form>' : '') +
+        '</section>';
       h += '</div>';
 
       var users = L2.users || [];
@@ -2486,7 +2614,21 @@
     function refresh() {
       if (!root) return;
       var b = root.querySelector('[data-acct-body]');
-      if (b) b.innerHTML = body();
+      if (!b) return;
+      // data arriving from other devices redraws this page: keep what the owner is typing in "Add a staff account"
+      var f = b.querySelector('[data-add-staff]'), typed = null, focused = null;
+      if (f && !state.clearAdd) {
+        typed = { name: f.name.value, identifier: f.identifier.value, password: f.password.value };
+        if (document.activeElement && f.contains(document.activeElement)) focused = document.activeElement.name;
+      }
+      state.clearAdd = false;
+      b.innerHTML = body();
+      bindEyes(b);
+      var nf = b.querySelector('[data-add-staff]');
+      if (nf && typed) {
+        nf.name.value = typed.name; nf.identifier.value = typed.identifier; nf.password.value = typed.password;
+        if (focused && nf[focused]) nf[focused].focus();
+      }
     }
 
     function load() {
@@ -2508,8 +2650,24 @@
       el.querySelector('[data-pw]').addEventListener('click', passwordModal);
       el.querySelector('[data-out]').addEventListener('click', logoutFlow);
       var bodyEl = el.querySelector('[data-acct-body]');
+      bindEyes(bodyEl);
       bodyEl.addEventListener('change', function (e) {
         if (e.target.matches('[data-filter]')) { state.filter = e.target.value; refresh(); }
+      });
+      bodyEl.addEventListener('submit', function (e) {
+        var f = e.target.closest('[data-add-staff]');
+        if (!f) return;
+        e.preventDefault();
+        var err = f.querySelector('[data-err]'), btn = f.querySelector('[type=submit]');
+        btn.disabled = true; btn.classList.add('loading');
+        A.addAccount({ name: f.name.value, identifier: f.identifier.value, password: f.password.value }).then(function (r) {
+          U.toast(t('acct_added', { name: r.user.name, id: r.user.identifier }), 'success');
+          state.clearAdd = true;
+          load();
+        }, function (e2) {
+          btn.disabled = false; btn.classList.remove('loading');
+          err.textContent = authErrorText(e2); err.hidden = false;
+        });
       });
       bodyEl.addEventListener('click', function (e) {
         var b = e.target.closest('[data-toggle-user],[data-reset-user]');
@@ -2845,7 +3003,13 @@
     };
     S.init().then(function () {
       var session = A.session();
-      if (session) startApp(session); else showAuth();
+      if (session && !sessionFits(session)) {
+        // e.g. signed in device-only before the online database was connected: sign in again (nothing on this device is lost)
+        var wasLocal = session.mode === 'local' && S.mode() === 'cloud';
+        A.expire();
+        showAuth({ notice: wasLocal ? 'auth_cloud_ready' : '', identifier: session.user && session.user.identifier });
+      } else if (session) startApp(session);
+      else showAuth();
       window.addEventListener('hashchange', route);
       S.on(onDataChanged);
       S.onStatus(function (st) { renderStatus(st); handleAuthStatus(st); });

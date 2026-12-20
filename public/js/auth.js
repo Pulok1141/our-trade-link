@@ -127,7 +127,10 @@
   var C = root.OTLCalc;
   var ITER = 40000;
   var LS_SESSION = 'otl:session', LS_DEVICE = 'otl:device-accounts', LS_LIST = 'otl:accounts-cache', LS_LOCAL = 'otl:local-accounts', LS_HISTORY = 'otl:device-logins';
-  var canServer = root.OTLStore ? root.OTLStore.serverAvailable() : /^https?:$/.test(location.protocol); // same decision as db.js
+  // where accounts live, as decided by db.js when the app starts: 'local' (this device), 'lan' (shop computer) or 'cloud' (online)
+  function storeMode() { return root.OTLStore && root.OTLStore.mode ? root.OTLStore.mode() : (/^https?:$/.test(location.protocol) ? 'lan' : 'local'); }
+  function serverOn() { return storeMode() !== 'local'; }
+  function isCloud() { return storeMode() === 'cloud'; }
   var memPassword = null; // kept only in memory, to re-connect silently after an offline sign-in
 
   function readLS(k, d) { try { var v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch (e) { return d; } }
@@ -143,13 +146,23 @@
     writeLS(LS_HISTORY, h.slice(0, 200));
   }
 
-  function rememberOnDevice(user, password) {
+  // accounts remembered for offline sign-in; the online version keeps its own list (each entry knows its shop)
+  function deviceKey() { return isCloud() ? LS_DEVICE + ':cloud' : LS_DEVICE; }
+
+  function rememberOnDevice(user, password, shop) {
     var salt = randHex(16);
     return pbkdf2(password, salt, ITER).then(function (hash) {
-      var all = readLS(LS_DEVICE, {});
-      all[user.identifier] = { userId: user.id, name: user.name, role: user.role, identifier: user.identifier, idType: user.idType, createdAt: user.createdAt, salt: salt, iter: ITER, hash: hash, savedAt: Date.now() };
-      writeLS(LS_DEVICE, all);
+      var all = readLS(deviceKey(), {});
+      all[user.identifier] = { userId: user.id, name: user.name, role: user.role, identifier: user.identifier, idType: user.idType, createdAt: user.createdAt, salt: salt, iter: ITER, hash: hash, savedAt: Date.now(), shop: shop || null };
+      writeLS(deviceKey(), all);
     });
+  }
+
+  /** Session for an account the server (shop computer or online) just signed in. */
+  function serverSession(j) {
+    var s = { token: j.token, user: j.user, mode: 'online', at: Date.now() };
+    if (isCloud()) { s.cloud = true; s.shop = j.shop; }
+    return s;
   }
 
   function error(code, extra) { var e = new Error(code); e.code = code; if (extra) Object.assign(e, extra); return e; }
@@ -159,13 +172,14 @@
     var ctrl = root.AbortController ? new AbortController() : null;
     var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, opts.timeout || 10000) : null;
     var headers = { 'Content-Type': 'application/json' };
-    var key = root.OTLStore && root.OTLStore.accessKey ? root.OTLStore.accessKey() : '';
+    var key = !isCloud() && root.OTLStore && root.OTLStore.accessKey ? root.OTLStore.accessKey() : '';
     if (key) headers['X-OTL-Key'] = key;
     if (token) headers.Authorization = 'Bearer ' + token;
-    return fetch(path, { method: opts.method || 'GET', headers: headers, cache: 'no-store', body: opts.body ? JSON.stringify(opts.body) : undefined, signal: ctrl && ctrl.signal })
+    var base = root.OTLStore && root.OTLStore.apiBase ? root.OTLStore.apiBase() : '';
+    return fetch(base + path, { method: opts.method || 'GET', headers: headers, cache: 'no-store', body: opts.body ? JSON.stringify(opts.body) : undefined, signal: ctrl && ctrl.signal })
       .then(function (res) {
         return res.json().catch(function () { return {}; }).then(function (j) {
-          if (!res.ok || !j.ok) {
+          if (!res.ok || (!j.ok && !(opts.raw && j.app))) {
             var code = j.error || ('HTTP ' + res.status);
             if (res.status === 401 && code === 'unauthorized') code = 'err_access_key';
             throw error(code, { status: res.status, retryAfter: j.retryAfter, server: true });
@@ -214,15 +228,17 @@
   /* ---------------- public API ---------------- */
 
   function serverStatus() {
-    if (!canServer) {
+    if (!serverOn()) {
       var ls = localStore();
       return Promise.resolve({ online: false, local: true, hasAccounts: ls.users.length > 0 });
     }
     return api('api/auth/status', { timeout: 6000 }).then(function (j) {
+      if (isCloud()) return { online: true, cloud: true };
       return { online: true, hasAccounts: j.hasAccounts, needCode: j.needCode };
     }, function (e) {
       if (e.code === 'err_access_key') return { online: true, needKey: true };
-      var dev = readLS(LS_DEVICE, {});
+      var dev = readLS(deviceKey(), {});
+      if (isCloud()) return { online: false, cloud: true, hasAccounts: Object.keys(dev).length > 0 ? true : null, deviceAccounts: Object.keys(dev).length };
       // offline: accounts used on this device can sign in; with none we cannot know if the shop has an owner yet (null = unknown)
       return { online: false, hasAccounts: Object.keys(dev).length > 0 ? true : null, deviceAccounts: Object.keys(dev).length };
     });
@@ -232,7 +248,7 @@
     var bad = validate(form, true);
     if (bad) return Promise.reject(error(bad));
     var id = C.normalizeIdentifier(form.identifier);
-    if (!canServer) {
+    if (!serverOn()) {
       var ls = localStore();
       if (ls.users.some(function (u) { return u.identifier === id.value; })) return Promise.reject(error('err_exists'));
       var salt = randHex(16);
@@ -250,22 +266,23 @@
     }
     return api('api/auth/signup', { method: 'POST', body: { name: form.name, identifier: form.identifier, password: form.password } }).then(function (j) {
       memPassword = form.password;
-      var s = { token: j.token, user: j.user, mode: 'online', at: Date.now() };
+      var s = serverSession(j);
       setSession(s);
       addHistory({ userId: j.user.id, name: j.user.name, kind: 'signup', mode: 'online' });
-      return rememberOnDevice(j.user, form.password).then(function () { return s; });
+      return rememberOnDevice(j.user, form.password, s.shop).then(function () { return s; });
     });
   }
 
   function offlineLogin(form, reason) {
     var id = C.normalizeIdentifier(form.identifier);
-    var dev = readLS(LS_DEVICE, {})[id.value];
-    if (!dev) return Promise.reject(error(reason === 'local' ? 'err_login' : 'err_offline_unknown'));
+    var dev = readLS(deviceKey(), {})[id.value];
+    if (!dev || (isCloud() && !dev.shop)) return Promise.reject(error(reason === 'local' ? 'err_login' : 'err_offline_unknown'));
     return pbkdf2(form.password, dev.salt, dev.iter || ITER).then(function (hash) {
       if (hash !== dev.hash) throw error('err_login');
       memPassword = form.password;
       var user = { id: dev.userId, name: dev.name, role: dev.role, identifier: dev.identifier, idType: dev.idType, createdAt: dev.createdAt };
       var s = { token: '', user: user, mode: 'offline', at: Date.now() };
+      if (isCloud()) { s.cloud = true; s.shop = dev.shop; }
       setSession(s);
       addHistory({ userId: user.id, name: user.name, kind: 'login', mode: 'offline' });
       return s;
@@ -276,7 +293,7 @@
     var bad = validate(form, false);
     if (bad) return Promise.reject(error(bad));
     var id = C.normalizeIdentifier(form.identifier);
-    if (!canServer) {
+    if (!serverOn()) {
       var ls = localStore();
       if (!ls.users.length) return Promise.reject(error('err_no_accounts_device')); // nobody has signed up in this browser yet
       var u = ls.users.filter(function (x) { return x.identifier === id.value; })[0];
@@ -295,10 +312,10 @@
     }
     return api('api/auth/login', { method: 'POST', body: { identifier: form.identifier, password: form.password } }).then(function (j) {
       memPassword = form.password;
-      var s = { token: j.token, user: j.user, mode: 'online', at: Date.now() };
+      var s = serverSession(j);
       setSession(s);
       addHistory({ userId: j.user.id, name: j.user.name, kind: 'login', mode: 'online' });
-      return rememberOnDevice(j.user, form.password).then(function () { return s; });
+      return rememberOnDevice(j.user, form.password, s.shop).then(function () { return s; });
     }, function (e) {
       if (e.network) return offlineLogin(form);
       throw e;
@@ -312,9 +329,10 @@
     if (!s || s.token || s.mode === 'local' || !memPassword || reloginBusy) return Promise.resolve(null);
     reloginBusy = true;
     return api('api/auth/login', { method: 'POST', body: { identifier: s.user.identifier, password: memPassword } }).then(function (j) {
-      var ns = { token: j.token, user: j.user, mode: 'online', at: Date.now() };
+      if (isCloud() && s.shop && j.shop && j.shop.id !== s.shop.id) return null; // never switch shops silently
+      var ns = serverSession(j);
       setSession(ns);
-      return rememberOnDevice(j.user, memPassword).then(function () { return ns; });
+      return rememberOnDevice(j.user, memPassword, ns.shop).then(function () { return ns; });
     }, function (e) {
       if (e.server && (e.code === 'err_login' || e.code === 'err_disabled')) memPassword = null; // password changed elsewhere
       return null;
@@ -343,7 +361,7 @@
     if (!s || !s.token) return Promise.resolve(s);
     return api('api/auth/me', {}, s.token).then(function (j) {
       var cur = session();
-      if (cur && cur.token === s.token) { cur.user = j.user; setSession(cur); }
+      if (cur && cur.token === s.token) { cur.user = j.user; if (cur.cloud && j.shop) cur.shop = j.shop; setSession(cur); }
       return cur;
     }, function (e) {
       if (e.server && e.status === 401 && e.code === 'signin') { expire(); throw error('err_session_ended'); }
@@ -354,7 +372,7 @@
   function accounts() {
     var s = session();
     if (!s) return Promise.reject(error('err_login'));
-    if (s.mode === 'local' || !canServer) {
+    if (s.mode === 'local' || !serverOn()) {
       var ls = localStore();
       var me = ls.users.filter(function (u) { return u.id === s.user.id; })[0];
       var isOwner = !!me && me.role === 'owner';
@@ -362,23 +380,23 @@
         users: ls.users.map(localPublic), logins: isOwner ? ls.logins : ls.logins.filter(function (l) { return l.userId === s.user.id; }) });
     }
     if (!s.token) {
-      var c = readLS(LS_LIST, null);
+      var c = readLS(listKey(), null);
       return Promise.resolve(c ? Object.assign(c, { cached: true }) : { cached: true, users: [], logins: [], me: s.user.id });
     }
     return api('api/accounts', {}, s.token).then(function (j) {
       j.fetchedAt = Date.now();
-      writeLS(LS_LIST, j);
+      writeLS(listKey(), j);
       return j;
     }, function (e) {
       if (e.server && e.status === 401) { expire(); throw error('err_session_ended'); }
-      var c = readLS(LS_LIST, null);
+      var c = readLS(listKey(), null);
       return c ? Object.assign(c, { cached: true }) : { cached: true, users: [], logins: [], me: s.user.id };
     });
   }
 
   function ownerAction(action, body) {
     var s = session();
-    if (s && (s.mode === 'local' || !canServer)) {
+    if (s && (s.mode === 'local' || !serverOn())) {
       var ls = localStore();
       var me = ls.users.filter(function (u) { return u.id === s.user.id; })[0];
       if (!me || me.role !== 'owner') return Promise.reject(error('err_owner_only'));
@@ -395,11 +413,45 @@
     return api('api/accounts/' + action, { method: 'POST', body: body || {} }, s.token);
   }
 
+  function listKey() { var s = session(); return s && s.cloud && s.shop ? LS_LIST + ':' + s.shop.id : LS_LIST; }
+
+  /** Online version: the owner adds a staff account (staff do not create their own). */
+  function addAccount(form) {
+    var bad = validate(form, true);
+    if (bad) return Promise.reject(error(bad));
+    var s = session();
+    if (!s || !s.token) return Promise.reject(error('err_need_online'));
+    return api('api/accounts/add', { method: 'POST', body: { name: form.name, identifier: form.identifier, password: form.password } }, s.token);
+  }
+
+  /**
+   * An account made earlier in device-only mode on this device, if the Gmail/mobile and password match.
+   * Used to offer moving it online with the same details.
+   */
+  function deviceOnlyAccount(form) {
+    var id = C.normalizeIdentifier(form.identifier);
+    var u = id && localStore().users.filter(function (x) { return x.identifier === id.value; })[0];
+    if (!u) return Promise.resolve(null);
+    return pbkdf2(String(form.password || ''), u.salt, u.iter || ITER).then(function (hash) { return hash === u.hash ? localPublic(u) : null; });
+  }
+
+  function onlineBackups() {
+    var s = session();
+    if (!s || !s.token) return Promise.reject(error('err_need_online'));
+    return api('api/backups', {}, s.token);
+  }
+
+  function onlineBackupFile(day) {
+    var s = session();
+    if (!s || !s.token) return Promise.reject(error('err_need_online'));
+    return api(day ? 'api/backups/' + encodeURIComponent(day) : 'api/backup', { timeout: 30000, raw: true }, s.token);
+  }
+
   function changePassword(current, next) {
     var s = session();
     if (!s) return Promise.reject(error('err_login'));
     if (String(next || '').length < 6) return Promise.reject(error('err_password_short'));
-    if (s.mode === 'local' || !canServer) {
+    if (s.mode === 'local' || !serverOn()) {
       var ls = localStore();
       var u = ls.users.filter(function (x) { return x.id === s.user.id; })[0];
       if (!u) return Promise.reject(error('err_not_found'));
@@ -412,7 +464,7 @@
     if (!s.token) return Promise.reject(error('err_need_online'));
     return api('api/auth/password', { method: 'POST', body: { current: current, next: next } }, s.token).then(function (j) {
       memPassword = next;
-      return rememberOnDevice(j.user, next).then(function () { return true; });
+      return rememberOnDevice(j.user, next, s.shop).then(function () { return true; });
     });
   }
 
@@ -431,6 +483,12 @@
     validate: validate,
     deviceHistory: function () { return readLS(LS_HISTORY, []); },
     canRelogin: function () { return !!memPassword; },
-    isLocal: function () { return !canServer; }
+    isLocal: function () { return !serverOn(); },
+    isCloud: isCloud,
+    addAccount: addAccount,
+    deviceOnlyAccount: deviceOnlyAccount,
+    deviceOnlyUsers: function () { return localStore().users.map(localPublic); },
+    onlineBackups: onlineBackups,
+    onlineBackupFile: onlineBackupFile
   };
 })(typeof self !== 'undefined' ? self : this);

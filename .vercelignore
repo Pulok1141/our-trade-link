@@ -1,4 +1,4 @@
-# Files never sent to Vercel. Vercel only needs public/, tools/, package.json and vercel.json to build the website.
+# Files never sent to Vercel. Vercel only needs public/, tools/, api/ (the online API), package.json and vercel.json.
 # Shop data: customers, sales, dues and admin password hashes stay on the shop computer.
 data/
 backups/

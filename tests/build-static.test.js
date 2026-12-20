@@ -44,6 +44,23 @@ test('website copy: device-only, every app file stamped, nothing else changed', 
   }
 });
 
+test('website copy: online versions point at the online database', () => {
+  for (const [api, meta] of [['cloud', 'cloud'], ['https://ourtradelink.vercel.app', 'https://ourtradelink.vercel.app/'], ['http://127.0.0.1:4100/', 'http://127.0.0.1:4100/']]) {
+    const out = fs.mkdtempSync(path.join(os.tmpdir(), 'otl-build-'));
+    try {
+      const r = build(out, 'abc12345', api);
+      assert.strictEqual(r.api, meta);
+      const html = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
+      assert.ok(html.includes('<meta name="otl-server" content="' + meta + '">'), api);
+    } finally {
+      fs.rmSync(out, { recursive: true, force: true });
+    }
+  }
+  for (const bad of ['http://evil.example/', 'javascript:alert(1)', 'https://a b/', '"><script>']) {
+    assert.throws(() => build(path.join(os.tmpdir(), 'otl-never'), 'x', bad), /--api/, bad);
+  }
+});
+
 test('website copy: release id comes from the commit and is safe in an address', () => {
   assert.strictEqual(releaseId({ GITHUB_SHA: '3A0420A2F1D5E6' }), '3a0420a2');
   assert.strictEqual(releaseId({ VERCEL_GIT_COMMIT_SHA: '9071a9d0aa' }), '9071a9d0');

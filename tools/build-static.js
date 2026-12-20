@@ -1,9 +1,15 @@
 /*!
- * Makes the website copy for free static hosts (GitHub Pages, Vercel).   Run:  npm run build
+ * Makes the website copy for free hosts (GitHub Pages, Vercel).   Run:  npm run build
  *  - copies public/ to dist/
- *  - switches the page to device-only mode (there is no shop server online, so data is saved in each browser)
+ *  - tells the page where its data is saved (--api=...):
+ *      none                device-only: everything is saved in each browser (the default)
+ *      cloud               the online database behind this same address (the Vercel website)
+ *      https://address/    the online database at another address (the GitHub Pages copy uses the Vercel one)
  *  - stamps this release on the app files, so a browser never mixes old and new files after an update
  * Your own public/ folder is not changed, so the shop server keeps working as before.
+ *
+ *   node tools/build-static.js dist --api=cloud
+ *   node tools/build-static.js dist --api=https://ourtradelink.vercel.app/
  */
 'use strict';
 const fs = require('fs');
@@ -16,7 +22,15 @@ function releaseId(env) {
   return sha.slice(0, 8) || Date.now().toString(36);
 }
 
-function build(outDir, release) {
+function apiSetting(value) {
+  const v = String(value == null || value === '' ? 'none' : value).trim();
+  if (v === 'none' || v === 'cloud') return v;
+  if (/^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(v) || /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?\/?$/i.test(v)) return v.replace(/\/*$/, '/');
+  throw new Error('--api must be none, cloud or an https:// address, not "' + v + '"');
+}
+
+function build(outDir, release, api) {
+  const setting = apiSetting(api);
   const src = path.join(ROOT, 'public');
   const out = path.resolve(ROOT, outDir || 'dist');
   if (out === src) throw new Error('The website copy cannot be written over the public folder');
@@ -27,18 +41,22 @@ function build(outDir, release) {
   let html = fs.readFileSync(file, 'utf8');
   const auto = '<meta name="otl-server" content="auto">';
   if (!html.includes(auto)) throw new Error('index.html: the otl-server setting was not found');
-  html = html.replace(auto, '<meta name="otl-server" content="none">');
+  html = html.replace(auto, '<meta name="otl-server" content="' + setting + '">');
   const stamped = (html.match(/\?v=dev/g) || []).length;
   if (!stamped) throw new Error('index.html: no ?v=dev file links were found');
   html = html.replace(/\?v=dev/g, '?v=' + release);
   fs.writeFileSync(file, html);
-  return { out, release, stamped };
+  return { out, release, stamped, api: setting };
 }
 
-module.exports = { build, releaseId };
+module.exports = { build, releaseId, apiSetting };
 
 if (require.main === module) {
-  const r = build(process.argv[2], releaseId(process.env));
-  console.log('Website copy ready in ' + path.relative(ROOT, r.out) + ': device-only mode, ' +
+  const args = process.argv.slice(2);
+  const dir = args.find((a) => !a.startsWith('--'));
+  const apiArg = args.find((a) => a.startsWith('--api='));
+  const r = build(dir, releaseId(process.env), apiArg ? apiArg.slice(6) : process.env.OTL_API);
+  const where = r.api === 'none' ? 'device-only mode' : r.api === 'cloud' ? 'online database at this address' : 'online database at ' + r.api;
+  console.log('Website copy ready in ' + path.relative(ROOT, r.out) + ': ' + where + ', ' +
     r.stamped + ' app files stamped with release ' + r.release);
 }

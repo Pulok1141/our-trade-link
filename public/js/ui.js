@@ -23,9 +23,13 @@
     });
   }
 
+  /** The online version says "internet" where the shop-computer version says "shop computer" (keys ending in _cloud). */
+  function cloudMode() { return !!(root.OTLStore && root.OTLStore.mode && root.OTLStore.mode() === 'cloud'); }
+
   /** Plain-text translation (safe for textContent). */
   function t(key, vars) {
     var dict = L[prefs.lang] || L.en;
+    if (cloudMode() && L.en[key + '_cloud'] != null) key = key + '_cloud';
     var s = dict[key];
     if (s == null) s = L.en[key];
     if (s == null) s = key;
@@ -264,7 +268,7 @@
         title: opts.title || t('confirm_title'),
         size: 'sm',
         body: '<p class="confirm-msg"></p>' + (opts.typeToConfirm ? '<input class="input" data-type-confirm autocomplete="off" placeholder="' + esc(opts.typeToConfirm) + '">' : ''),
-        footer: '<button type="button" class="btn btn-ghost" data-close>' + T('cancel') + '</button>' +
+        footer: '<button type="button" class="btn btn-ghost" data-close>' + esc(opts.cancelText || t('cancel')) + '</button>' +
           '<button type="button" class="btn ' + (opts.danger ? 'btn-danger' : 'btn-primary') + '" data-ok>' + esc(opts.okText || t('confirm')) + '</button>',
         onMount: function (el, close) {
           el.querySelector('.confirm-msg').textContent = message;
