@@ -45,6 +45,22 @@ test('without an online database the API says "not ready", so devices keep worki
   } finally { await app.close(); }
 });
 
+test('health asks the database itself: when it does not answer, the API says so', async () => {
+  const app = await start();
+  try {
+    let r = await call(app, 'GET', 'health');
+    assert.equal(r.status, 200);
+    assert.equal(r.json.ready, true);
+    app.mem.setDown(true);
+    r = await call(app, 'GET', 'health');
+    assert.equal(r.status, 503);
+    assert.equal(r.json.error, 'err_cloud_unavailable');
+    app.mem.setDown(false);
+    r = await call(app, 'GET', 'health');
+    assert.equal(r.json.ready, true);
+  } finally { await app.close(); }
+});
+
 test('create account makes a new shop with an owner; sign in works from another device', async () => {
   const app = await start();
   try {

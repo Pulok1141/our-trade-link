@@ -552,7 +552,10 @@ function createCloud(opts) {
     const meta = req.meta || {};
     const ok = (body) => ({ status: 200, body: Object.assign({ ok: true }, body) });
     try {
-      if (route === 'health') return ok({ app: 'Our Trade Link', cloud: true, ready: true, time: now() });
+      if (route === 'health') {
+        await r.cmd('PING'); // the database really answers (a failure gives 503 err_cloud_unavailable)
+        return ok({ app: 'Our Trade Link', cloud: true, ready: true, time: now() });
+      }
       if (route === 'auth/status' && method === 'GET') return ok({ cloud: true, ready: true });
       if (route === 'auth/signup' && method === 'POST') return ok(await signup(req.body, meta));
       if (route === 'auth/login' && method === 'POST') return ok(await login(req.body, meta));
