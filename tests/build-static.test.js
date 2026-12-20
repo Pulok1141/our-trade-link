@@ -1,0 +1,52 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { build, releaseId } = require('../tools/build-static');
+
+const PUBLIC = path.join(__dirname, '..', 'public');
+
+function listFiles(dir, base = dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = path.join(dir, e.name);
+    return e.isDirectory() ? listFiles(p, base) : [path.relative(base, p).split(path.sep).join('/')];
+  }).sort();
+}
+
+test('website copy: device-only, every app file stamped, nothing else changed', () => {
+  const out = fs.mkdtempSync(path.join(os.tmpdir(), 'otl-build-'));
+  const before = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
+  try {
+    const r = build(out, 'abc12345');
+    assert.strictEqual(r.release, 'abc12345');
+    assert.deepStrictEqual(listFiles(out), listFiles(PUBLIC));
+
+    const html = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
+    assert.ok(html.includes('<meta name="otl-server" content="none">'));
+    assert.ok(!html.includes('content="auto"'));
+    assert.ok(!html.includes('?v=dev'));
+    assert.strictEqual(r.stamped, (before.match(/\?v=dev/g) || []).length);
+    assert.ok(r.stamped >= 8, 'the stylesheet and every script carry the release');
+    for (const f of ['css/styles.css', 'js/calc.js', 'js/i18n.js', 'js/db.js', 'js/auth.js', 'js/ui.js', 'js/invoice-export.js', 'js/app.js']) {
+      assert.ok(html.includes(f + '?v=abc12345'), f + ' is stamped');
+    }
+    // every other file is copied byte for byte
+    for (const f of listFiles(PUBLIC).filter((f) => f !== 'index.html')) {
+      assert.ok(fs.readFileSync(path.join(out, f)).equals(fs.readFileSync(path.join(PUBLIC, f))), f + ' copied unchanged');
+    }
+    // the shop server's own copy is untouched
+    assert.strictEqual(fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8'), before);
+    assert.ok(before.includes('<meta name="otl-server" content="auto">'));
+  } finally {
+    fs.rmSync(out, { recursive: true, force: true });
+  }
+});
+
+test('website copy: release id comes from the commit and is safe in an address', () => {
+  assert.strictEqual(releaseId({ GITHUB_SHA: '3A0420A2F1D5E6' }), '3a0420a2');
+  assert.strictEqual(releaseId({ VERCEL_GIT_COMMIT_SHA: '9071a9d0aa' }), '9071a9d0');
+  assert.match(releaseId({}), /^[a-z0-9]+$/);
+  assert.throws(() => build(PUBLIC, 'x'), /public folder/);
+});

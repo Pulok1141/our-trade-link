@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node server.js --open",
     "test": "node --test",
+    "build": "node tools/build-static.js",
     "icons": "node tools/make-icons.js",
     "server": "node server.js"
   },

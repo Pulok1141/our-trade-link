@@ -1,6 +1,10 @@
 # Shop data: customers, sales, dues and admin password hashes. Never put this online.
 data/
 backups/
+
+# Website copy made by "npm run build" (for GitHub Pages and Vercel)
+dist/
+.vercel/
 *.db.json
 accounts.json
 
