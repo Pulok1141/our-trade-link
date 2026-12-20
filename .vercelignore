@@ -1,0 +1,21 @@
+# Files never sent to Vercel. Vercel only needs public/, tools/, package.json and vercel.json to build the website.
+# Shop data: customers, sales, dues and admin password hashes stay on the shop computer.
+data/
+backups/
+*.db.json
+accounts.json
+
+# Not needed for the website
+.claude/
+.git/
+.github/
+.vercel/
+node_modules/
+dist/
+tests/
+lib/
+server.js
+*.bat
+*.log
+*.tmp
+*.bak

@@ -4,7 +4,9 @@ A live, multi-device shop manager for a cement and building materials shop. It w
 
 **Developer:** Mahmudul Hasan Pulok · mahmudulhasanpulok33@gmail.com · **Helpline:** 01642351582
 
-**Live website:** https://pulok1141.github.io/our-trade-link/
+**Live websites (free, open from anywhere):**
+- https://pulok1141.github.io/our-trade-link/ (GitHub Pages)
+- https://ourtradelink.vercel.app/ (Vercel)
 
 - **Products:** Cement (Bag/Bags), Bricks (Pieces), Sand (Bag/Bags), Concrete (Bag/Bags), Red Sand (Bag/Bags), Rod (Kg, decimals allowed such as 250.5 kg). You can add more products with their own units.
 - **Money:** Taka (৳), shown with Bangladeshi grouping (৳ 1,25,000).
@@ -60,14 +62,30 @@ Options (all optional):
 
 Double-click `public\index.html`. The app runs fully in the browser and saves to that browser's storage. Accounts are kept on that browser only, and sync between devices is off in this mode.
 
-### Online version (GitHub Pages)
+### Online versions (GitHub Pages and Vercel)
 
-**https://pulok1141.github.io/our-trade-link/** is the same app, published from this repository automatically every time the code changes (the workflow first runs all tests, and publishes only if they pass).
+The same app is live, free, at two addresses:
 
-- It works on any phone or computer with a browser, installs as an app (HTTPS, so phones can install it fully), and keeps working with no internet once opened.
-- GitHub Pages only serves files and cannot run the shop server, so the website runs in **device-only mode**: accounts and shop data are saved **in that browser on that device**. Nobody else, including GitHub, can see them.
-- To move data between the website and the shop computer (or between two devices), use **Settings → Download backup** on one and **Restore from backup** on the other.
+| Address | Host | Updates |
+|---|---|---|
+| **https://pulok1141.github.io/our-trade-link/** | GitHub Pages | automatically, every time the code changes on GitHub (all tests run first; it publishes only if they pass) |
+| **https://ourtradelink.vercel.app/** | Vercel (project `our-trade-link`) | built from this GitHub repository; publish a new version as shown below |
+
+- Both work on any phone or computer with a browser, install as an app (HTTPS, so phones can install it fully), and keep working with no internet once opened.
+- Free hosts only serve files and cannot run the shop server, so the websites run in **device-only mode**: accounts and shop data are saved **in that browser on that device**. Nobody else, including GitHub or Vercel, can see them.
+- **Each address keeps its own data.** A browser keeps a separate store for every website, so data entered on the GitHub address does not appear on the Vercel address, even in the same browser. Pick one address for daily work, install the app from it, and keep using it.
+- To move data between the two addresses, the shop computer or two devices, use **Settings → Download backup** on one and **Restore from backup** on the other.
 - For **live sharing between several devices**, use the shop server (section 1) on the shop computer.
+
+Both websites are made by `npm run build` (`tools/build-static.js`): it copies `public/` to `dist/`, switches it to device-only mode and stamps the release on the app files so a browser never mixes old and new files. Your own `public/` folder is not changed. `vercel.json` tells Vercel to run that build, and `.vercelignore` keeps your shop data and accounts from ever being sent to Vercel.
+
+**Publishing a new version on Vercel**, from the project folder on a computer with Node.js (sign in to your Vercel account when asked):
+
+```
+npx vercel login
+npx vercel link --project our-trade-link
+npx vercel deploy --prod
+```
 
 ---
 
@@ -191,7 +209,7 @@ These figures are checked by the automated tests.
 npm test
 ```
 
-58 automated tests cover:
+60 automated tests cover:
 
 - **Calculations** (`tests/calc.test.js`): stock per product (including Rod in kg with decimals), weighted average cost, every invoice total, discounts and transport, customer and supplier dues and advances, due ageing (oldest bills paid first), ledgers with running balance, dashboard totals, daily chart, search ranking, invoice numbering, validation, Gmail / mobile number clean-up, Bangla-digit input, money rounding (all money is computed in whole paisa, so ৳ totals never drift).
 - **Accounts** (`tests/auth.test.js`): owner sign-up, staff sign-up with no code, sign-in by Gmail or mobile, wrong password and lock-out, log out, sessions, turning accounts off, password reset and change, every entry stamped with its account.
@@ -199,6 +217,7 @@ npm test
 - **Invoice PDF** (`tests/pdf.test.js`): the downloaded PDF file is valid.
 - **Server and sync** (`tests/server.test.js`): sign-in required, sync push and pull, last-write-wins, rejected bad records, persistence and backups, database reset recovery, access key, live push events, path-traversal protection.
 - **Translation** (`tests/i18n.test.js`): every English text has a Bangla translation, and every word used in the app exists in both languages.
+- **Website build** (`tests/build-static.test.js`): the online copy is in device-only mode, every app file carries the release stamp, all other files are copied unchanged, and your own `public/` folder is never touched.
 
 ---
 
@@ -210,6 +229,7 @@ server.js                  sync server + static files (no dependencies)
 lib/accounts.js            admin accounts: sign-up, sign-in, sessions, sign-in history
 tools/reset-password.js    owner password recovery (run on the shop PC)
 tools/make-icons.js        regenerates the app icons and otl.ico (npm run icons)
+tools/build-static.js      makes the website copy in dist/ for GitHub Pages and Vercel (npm run build)
 public/index.html          app shell
 public/js/calc.js          calculation engine (stock, dues, ageing, totals): pure, tested
 public/js/db.js            offline storage (IndexedDB) + two-way sync
@@ -223,6 +243,8 @@ public/sw.js               service worker (offline app)
 tests/                     automated tests (npm test)
 GITHUB_GUIDE.md            how to upload this project to your own GitHub repository
 .github/workflows/pages.yml  runs the tests and publishes the website to GitHub Pages
+vercel.json                Vercel settings (runs tools/build-static.js, publishes dist/)
+.vercelignore              files never sent to Vercel (shop data, accounts)
 data/                      your shop data and accounts (created on first start, never uploaded)
 ```
 
@@ -236,7 +258,7 @@ data/                      your shop data and accounts (created on first start, 
 
 **অ্যাকাউন্ট:** প্রথমবার খুললে **মালিকের অ্যাকাউন্ট** তৈরি করুন (জিমেইল বা মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে)। কর্মচারীরা প্রথম পাতার **অ্যাকাউন্ট খুলুন** থেকে নিজের নাম, জিমেইল/মোবাইল ও পাসওয়ার্ড দিয়ে অ্যাকাউন্ট খুলবেন, **কোনো কোড লাগবে না**। মালিক **অ্যাডমিন অ্যাকাউন্ট** পেজে সব অ্যাকাউন্ট দেখতে পান এবং অচেনা যেকোনো অ্যাকাউন্ট বন্ধ করতে পারেন। উপরের ডান কোণের অ্যাকাউন্ট বোতাম থেকে **লগ আউট** করুন। লগ আউট করলেও দোকানের সব তথ্য সংরক্ষিত থাকে; আবার সাইন ইন করলে সব আগের মতো পাবেন। কে কখন সাইন ইন করেছেন এবং কোন হিসাব কে লিখেছেন, সব **অ্যাডমিন অ্যাকাউন্ট** পেজে দেখা যায়। মালিক পাসওয়ার্ড ভুলে গেলে দোকানের কম্পিউটারে `node tools/reset-password.js <জিমেইল বা মোবাইল>` চালান।
 
-**অনলাইন ওয়েবসাইট:** https://pulok1141.github.io/our-trade-link/ — যেকোনো মোবাইল বা কম্পিউটারের ব্রাউজারে খোলা ও ইনস্টল করা যায়, ইন্টারনেট ছাড়াও চলে। ওয়েবসাইটে তথ্য সেই ডিভাইসের ব্রাউজারেই সংরক্ষিত থাকে; অন্য ডিভাইসে নিতে **সেটিংস → ব্যাকআপ ডাউনলোড** ও **ব্যাকআপ থেকে রিস্টোর** ব্যবহার করুন। একাধিক ডিভাইসে লাইভ শেয়ারের জন্য দোকানের কম্পিউটারের সার্ভার ব্যবহার করুন।
+**অনলাইন ওয়েবসাইট (বিনামূল্যে, যেকোনো জায়গা থেকে):** https://pulok1141.github.io/our-trade-link/ এবং https://ourtradelink.vercel.app/ — যেকোনো মোবাইল বা কম্পিউটারের ব্রাউজারে খোলা ও ইনস্টল করা যায়, ইন্টারনেট ছাড়াও চলে। ওয়েবসাইটে তথ্য সেই ডিভাইসের ব্রাউজারেই সংরক্ষিত থাকে, এবং দুটি ঠিকানার তথ্য আলাদা থাকে; তাই প্রতিদিনের কাজের জন্য একটি ঠিকানা বেছে নিয়ে সেখান থেকেই অ্যাপ ইনস্টল করুন; অন্য ডিভাইসে নিতে **সেটিংস → ব্যাকআপ ডাউনলোড** ও **ব্যাকআপ থেকে রিস্টোর** ব্যবহার করুন। একাধিক ডিভাইসে লাইভ শেয়ারের জন্য দোকানের কম্পিউটারের সার্ভার ব্যবহার করুন।
 
 **ভাষা ও থিম:** উপরের 🌐 বোতামে English / বাংলা, ☀/🌙 বোতামে লাইট / ডার্ক মোড।
 
