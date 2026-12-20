@@ -931,3 +931,5 @@ body.auth-mode .app, body.auth-mode #drawer-backdrop { display: none; }
   .top-actions .lang-btn, .top-actions [data-theme] { display: none; }
   .up-small { display: flex; }
 }
+.auth-notice.auth-info { background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); font-weight: 500; line-height: 1.5; }
+.auth-notice.auth-info .ic { color: var(--red-text); }

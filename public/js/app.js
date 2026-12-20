@@ -2079,10 +2079,10 @@
     function render() {
       var srv = st.server || {};
       var first = srv.hasAccounts === false;
-      if (first) st.tab = 'signup';
+      if (first && !st.tabPicked) st.tab = 'signup'; // first visit opens on "create the owner account", but Sign in stays one tap away
       var isSignup = st.tab === 'signup';
-      var title = isSignup ? (first ? t('auth_owner_title') : t('auth_signup_title')) : t('auth_signin_title');
-      var sub = isSignup ? (first ? t('auth_owner_sub') : t('auth_signup_sub')) : t('auth_signin_sub');
+      var title = isSignup ? (first ? t('auth_owner_title') : t('auth_signup_title')) : (first ? t('sign_in') : t('auth_signin_title'));
+      var sub = isSignup ? (first ? t('auth_owner_sub') : t('auth_signup_sub')) : (first ? t('auth_signin_first_sub') : t('auth_signin_sub'));
       var idVal = st.values.identifier != null ? st.values.identifier : st.prefill;
       var statusLine = statusHtml(st.server);
       root.innerHTML =
@@ -2100,9 +2100,10 @@
         '<div class="auth-mobile-brand">' + U.logo(46) + '<div><b>' + esc(shopName()) + '</b><small>' + T('app_tagline') + '</small></div></div>' +
         '<h1>' + esc(title) + '</h1><p class="auth-sub">' + esc(sub) + '</p>' +
         (st.notice ? '<div class="auth-notice">' + icon('alert') + '<span>' + T(st.notice) + '</span></div>' : '') +
-        (first ? '' : '<div class="segmented seg-full auth-tabs" data-tabs>' +
+        '<div class="segmented seg-full auth-tabs" data-tabs>' +
           '<label><input type="radio" name="tab" value="signin"' + (!isSignup ? ' checked' : '') + '><span>' + icon('lock') + T('sign_in') + '</span></label>' +
-          '<label><input type="radio" name="tab" value="signup"' + (isSignup ? ' checked' : '') + '><span>' + icon('plus') + T('sign_up') + '</span></label></div>') +
+          '<label><input type="radio" name="tab" value="signup"' + (isSignup ? ' checked' : '') + '><span>' + icon('plus') + T('sign_up') + '</span></label></div>' +
+        (first && !isSignup ? '<div class="auth-notice auth-info" data-first-signin>' + icon('info') + '<span>' + T(srv.local ? 'auth_signin_first_local' : 'auth_signin_first_server') + '</span></div>' : '') +
         '<form class="auth-form" data-auth-form novalidate>' +
         (isSignup ? field('full_name', '<input class="input" name="name" autocomplete="name" maxlength="60" required placeholder="' + T('full_name_ph') + '" value="' + esc(st.values.name || '') + '">', true) : '') +
         '<div class="field"><span class="label">' + T(isSignup ? 'auth_signup_with' : 'auth_signin_with') + '</span><div class="segmented seg-full" data-idtype>' +
@@ -2132,7 +2133,7 @@
       root.querySelector('[data-a-lang]').addEventListener('click', function () { keep(); U.setLang(U.prefs.lang === 'en' ? 'bn' : 'en'); render(); });
       root.querySelector('[data-a-theme]').addEventListener('click', function () { keep(); U.setTheme(U.prefs.theme === 'dark' ? 'light' : 'dark'); render(); });
       var tabs = root.querySelector('[data-tabs]');
-      if (tabs) tabs.addEventListener('change', function (e) { keep(); st.tab = e.target.value; st.notice = ''; render(); });
+      if (tabs) tabs.addEventListener('change', function (e) { keep(); st.tab = e.target.value; st.tabPicked = true; st.notice = ''; render(); });
       root.querySelector('[data-idtype]').addEventListener('change', function (e) {
         keep(); st.idType = e.target.value; st.values.identifier = ''; st.prefill = ''; render();
         root.querySelector('[name=identifier]').focus();
@@ -2161,7 +2162,9 @@
           btn = root.querySelector('[data-submit]');
           btn.disabled = false; btn.classList.remove('loading');
           err = root.querySelector('[data-err]');
-          err.textContent = isSignup && e2.code === 'err_offline' ? t('err_signup_offline') : authErrorText(e2);
+          var noAccounts = !isSignup && e2.code === 'err_login' && st.server && st.server.hasAccounts === false;
+          err.textContent = isSignup && e2.code === 'err_offline' ? t('err_signup_offline')
+            : noAccounts ? t(st.server.local ? 'err_no_accounts_device' : 'err_no_accounts_server') : authErrorText(e2);
           err.hidden = false;
         });
       });

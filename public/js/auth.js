@@ -278,6 +278,7 @@
     var id = C.normalizeIdentifier(form.identifier);
     if (!canServer) {
       var ls = localStore();
+      if (!ls.users.length) return Promise.reject(error('err_no_accounts_device')); // nobody has signed up in this browser yet
       var u = ls.users.filter(function (x) { return x.identifier === id.value; })[0];
       if (!u) return Promise.reject(error('err_login'));
       return pbkdf2(form.password, u.salt, u.iter || ITER).then(function (hash) {
