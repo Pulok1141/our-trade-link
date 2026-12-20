@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="otl-server" content="auto">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Our Trade Link</title>
+  <meta name="description" content="Our Trade Link — cement & building materials shop manager. Live stock, sales, purchases, customer dues. Works online and offline, in English and Bangla.">
+  <meta name="theme-color" content="#0b0b0d">
+  <meta name="color-scheme" content="dark light">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="icons/logo.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Our Trade Link">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <!-- Web fonts load without blocking; when offline the app falls back to system fonts (Segoe UI / Nirmala UI) -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800;900&display=swap" media="print" onload="this.media='all'">
+  <link rel="stylesheet" href="css/styles.css">
+  <script>
+    try {
+      var th = localStorage.getItem('otl:theme');
+      var lg = localStorage.getItem('otl:lang');
+      document.documentElement.setAttribute('data-theme', th || (window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'));
+      if (lg === 'bn') document.documentElement.setAttribute('lang', 'bn');
+    } catch (e) { /* ignore */ }
+  </script>
+</head>
+<body>
+  <div id="splash" aria-hidden="true">
+    <svg class="logo" width="88" height="88" viewBox="0 0 64 64">
+      <defs><linearGradient id="splashG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff3a4c"/><stop offset="1" stop-color="#c0101f"/></linearGradient></defs>
+      <rect width="64" height="64" rx="14" fill="#0b0b0d"/>
+      <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="13.25" fill="none" stroke="#ffffff" stroke-opacity=".14" stroke-width="1.5"/>
+      <ellipse cx="17" cy="32" rx="7" ry="10" fill="none" stroke="url(#splashG)" stroke-width="4"/>
+      <path d="M28.5 20h13v4h-4.5v20h-4V24h-4.5z" fill="#ffffff"/>
+      <path d="M44 20h4v20h8v4H44z" fill="#ffffff"/>
+      <rect x="8" y="49" width="48" height="3" rx="1.5" fill="url(#splashG)"/>
+    </svg>
+    <div class="splash-text">Our Trade Link</div>
+    <div class="splash-bar"><i></i></div>
+  </div>
+
+  <div class="app">
+    <aside id="sidebar" aria-label="Main navigation"></aside>
+    <div class="content">
+      <header id="topbar"></header>
+      <main id="main" tabindex="-1"></main>
+      <footer id="app-foot" class="app-foot"></footer>
+    </div>
+  </div>
+  <div id="auth-root"></div>
+  <div id="drawer-backdrop"></div>
+  <div id="modal-root"></div>
+  <div id="toast-root" aria-live="polite"></div>
+  <div id="print-root"></div>
+
+  <noscript>
+    <div style="padding:40px;font-family:sans-serif;text-align:center">Our Trade Link needs JavaScript. Please enable JavaScript in your browser.</div>
+  </noscript>
+
+  <script src="js/calc.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/db.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/invoice-export.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,261 @@
+# Our Trade Link (OTL): Cement & Building Materials Shop Manager
+
+A live, multi-device shop manager for a cement and building materials shop. It works **online and offline**, in **English and বাংলা**, in **dark and light** mode, and installs like an app.
+
+**Developer:** Mahmudul Hasan Pulok · mahmudulhasanpulok33@gmail.com · **Helpline:** 01642351582
+
+**Live website:** https://pulok1141.github.io/our-trade-link/
+
+- **Products:** Cement (Bag/Bags), Bricks (Pieces), Sand (Bag/Bags), Concrete (Bag/Bags), Red Sand (Bag/Bags), Rod (Kg, decimals allowed such as 250.5 kg). You can add more products with their own units.
+- **Money:** Taka (৳), shown with Bangladeshi grouping (৳ 1,25,000).
+- **Live numbers:** cement stock, total sales, total purchases, cash in hand, dues from customers, dues to suppliers, today's sales, stock value, every transaction.
+- **Customers:** name, address, mobile number, total bill, total paid, current due or advance, full ledger with running balance, printable statement.
+- **Due List:** every customer (or supplier) who owes money, how much, which bills are unpaid and for how long.
+- **Invoices:** print, or download as **PDF** or **image (PNG)** to send on WhatsApp or email.
+- **Dates:** today's date is filled in automatically; change it any time (calendar, or the **Today** / **Yesterday** buttons).
+- **Admin accounts:** sign up with a **Gmail address or mobile number**, sign in, log out. Every entry records which account made it.
+- **Search** any customer by name or phone from the top bar (press `/`).
+- **Everything is editable:** every amount, quantity, rate, price, unit, customer and supplier. Stock and dues are recalculated from the transactions every time, so they never drift.
+
+---
+
+## 1. Start the shop server
+
+> **The website only opens while the shop server is running.** If the browser says
+> *"localhost refused to connect"* / *"can't reach this page"*, the server is not running. Start it as shown below, then refresh the page.
+
+**Easiest:** double-click **Our Trade Link** on the Desktop (or `Start Our Trade Link.bat` in this folder). A black server window opens and the app opens in your browser.
+
+**From a terminal** (same thing):
+
+```powershell
+cd D:\Cement_Shop_Project_Web
+npm start
+```
+
+You need **Node.js 18 or newer** (this PC has Node 22). There is nothing else to install: the server has no dependencies. Starting it a second time is safe: it notices the server is already running and just opens the browser.
+
+The server window prints something like:
+
+```
+  Local:    http://localhost:3000
+  Network:  http://192.168.0.105:3000   (open on phone / other PC in the same Wi-Fi)
+  Data:     D:\Cement_Shop_Project_Web\data\db.json
+```
+
+- Open **http://localhost:3000** on the shop PC.
+- Open the **Network** address on phones or other PCs connected to the same Wi-Fi. Every device sees the same live data. A sale made on one phone appears on the others within about a second.
+- **Keep this window open while the shop is working** (you can minimise it). Closing it, or pressing `Ctrl+C`, stops the server; data is saved first. After restarting the PC, start it again with the Desktop icon.
+
+Options (all optional):
+
+| What | How |
+|---|---|
+| Different port | `node server.js --port=8080` or set `PORT=8080` |
+| Listen only on this PC | `node server.js --host=127.0.0.1` |
+| Keep data somewhere else | `node server.js --data=E:\OTL-data` or set `OTL_DATA_DIR` |
+| Extra access key for the whole shop | set `OTL_KEY=your-secret` before starting, then enter the same key on each device |
+
+### Use it with no server at all
+
+Double-click `public\index.html`. The app runs fully in the browser and saves to that browser's storage. Accounts are kept on that browser only, and sync between devices is off in this mode.
+
+### Online version (GitHub Pages)
+
+**https://pulok1141.github.io/our-trade-link/** is the same app, published from this repository automatically every time the code changes (the workflow first runs all tests, and publishes only if they pass).
+
+- It works on any phone or computer with a browser, installs as an app (HTTPS, so phones can install it fully), and keeps working with no internet once opened.
+- GitHub Pages only serves files and cannot run the shop server, so the website runs in **device-only mode**: accounts and shop data are saved **in that browser on that device**. Nobody else, including GitHub, can see them.
+- To move data between the website and the shop computer (or between two devices), use **Settings → Download backup** on one and **Restore from backup** on the other.
+- For **live sharing between several devices**, use the shop server (section 1) on the shop computer.
+
+---
+
+## 2. Admin accounts: sign up, sign in, log out
+
+The first time the app opens, it asks you to **create the owner account** (the main admin). Do this yourself right away on the shop PC.
+
+- **Sign up with Gmail or a mobile number.** Choose *Gmail* or *Mobile number*, enter your name and a password (at least 6 characters). Mobile numbers can be typed any way, such as `01712-345678`, `+8801712345678` or Bangla digits. They are all saved as `01712345678`.
+- **Adding staff:** only the owner sees the **sign-up code** (Admin Accounts page, format `ABCD-1234`). A staff member opens **Sign up**, enters their own Gmail or mobile number, a password and that code. The owner can make a new code at any time; the old one stops working.
+- **Sign in** with the same Gmail or mobile number and password. After 5 wrong passwords, sign-in waits a little before the next try.
+- **Log out:** account button (top right) → **Log out**. **All shop data stays saved.** When you sign in again, everything is exactly as you left it.
+- **Offline sign-in:** an account that has signed in on a device before can sign in there even when the shop computer is off. Entries are saved on the device; when the connection is back, the top bar shows **Sign in again to sync**: tap it and enter your password, and the changes upload.
+- **What is recorded:** for each account, when it signed up, every sign-in (time, browser, device), how many entries it made, and its sales total. Every sale, purchase, payment and stock change stores which account created, edited or deleted it. See it all on **Admin Accounts**.
+- **Owner tools (Admin Accounts):** turn an account off or on, reset a staff password (gives a temporary password), make a new sign-up code. Everyone can change their own password from the account menu.
+- **Passwords are never stored as text.** The server keeps only a salted scrypt hash in `data\accounts.json`, separate from the shop data.
+
+**Owner forgot the password?** On the shop PC, open a terminal in this folder and run:
+
+```powershell
+node tools/reset-password.js 01712345678
+```
+
+(use the owner's Gmail or mobile number). It prints a temporary password. Sign in with it, then change it from the account menu.
+
+**Note about Gmail:** accounts use the Gmail address as a sign-in name with a password that belongs to this app. The app does not open Google's own sign-in page, because that needs a Google Cloud project and a public HTTPS website.
+
+---
+
+## 3. Install it like an app
+
+- **Shop PC (Edge or Chrome):** open http://localhost:3000 and click **Install** (top bar, Help page, Settings, or the install icon in the address bar). It then opens in its own window with the OTL icon and works without internet.
+- **Android (Chrome):** menu ⋮ → **Install app** / **Add to Home screen**.
+- **iPhone / iPad (Safari):** Share → **Add to Home Screen**.
+
+On phones that open the shop computer through a plain `http://192.168.x.x` address, browsers only allow a home-screen shortcut, not a full offline install; the page still saves every entry on the phone while offline. A full install on phones needs the site served over HTTPS.
+
+---
+
+## 4. How online / offline works
+
+The app keeps a full copy of the data **on every device** (IndexedDB). Every save happens on the device first, then syncs to the server.
+
+| Status pill | Meaning |
+|---|---|
+| 🟢 **Online · Synced** | Connected; everything is on the server |
+| 🟠 **Offline · Saved on device · 2 pending** | Server or internet is unreachable. Keep working: the 2 changes upload automatically when the connection returns |
+| **Sign in again to sync** | You signed in while offline; tap it and enter your password to upload |
+| **Offline mode · Saved on device** | Opened without a server (file mode) |
+
+- If two devices edit the **same** record while offline, the most recent edit wins. Different records never conflict.
+- Deleting is a soft delete, so it syncs to other devices too, and every delete shows an **Undo** button.
+
+---
+
+## 5. Your data and backups
+
+- All shop data: `data\db.json`. Accounts and sign-in history: `data\accounts.json`. Both are created on first start.
+- Before every write, the previous copy is kept as `data\db.json.bak`.
+- A daily snapshot goes to `data\backups\db-YYYY-MM-DD.json` (the last 30 days are kept).
+- **Settings → Download backup** saves a full `.json` backup from any device. **Restore from backup** loads one back. Copy a backup to a pen drive or Google Drive regularly.
+- **Settings → Erase all data** wipes everything; you must type `ERASE` to confirm.
+- The `data` folder is private shop information. It is listed in `.gitignore` so it is never uploaded to GitHub.
+
+---
+
+## 6. Daily use (staff guide)
+
+| Task | Where |
+|---|---|
+| Sell | **New Sale** → type the customer name (pick an existing one or a new one is created) → tap product chips (Cement, Bricks, Sand, Concrete, Red Sand, Rod) → quantity and rate → discount / transport → **Received now** → **Save** or **Save & Print** |
+| Send the invoice | Open the invoice → **Download PDF** or **Download image** → share it on WhatsApp / email, or **Print** |
+| Buy from supplier | **New Purchase**: same form; the supplier's due goes up and stock goes up |
+| Who owes money | **Due List**: total due, overdue, oldest bill, how old each due is (0–30, 31–60, 61–90, 90+ days). Tap a row to see the unpaid bills, then **Receive payment**, call, print a statement or export CSV. Switch to **Supplier dues** to see what the shop owes |
+| Customer pays old due | **Due List** (money button) or search the customer → **Receive payment** |
+| Pay a supplier | **Due List → Supplier dues**, or **Suppliers** → supplier → **Pay supplier** |
+| Damaged / found stock | **Live Stock** → **Adjust stock** (Add + or Remove −, with a reason) |
+| Change prices or units, add products | **Products & Prices** |
+| Correct a mistake | Open the invoice → **Edit** (stock and dues update) or **Delete** (with Undo) |
+| See everything | **Transactions**: filter by type or date, search, export to CSV (opens in Excel) |
+| Staff accounts, sign-in history | **Admin Accounts** |
+| Help | **Help & Helpline**: call 01642351582, install steps, quick guide |
+
+Payments are counted against the **oldest unpaid bills first**, which is how the Due List knows how old each due is.
+
+Keyboard shortcuts in the sale and purchase forms: `Enter` moves to the next box, `Ctrl+S` saves. Press `/` anywhere to search customers. Numbers can be typed with English or Bangla digits (৫ = 5).
+
+The form remembers an unfinished sale as a draft if you leave the page.
+
+---
+
+## 7. Training / demo data
+
+**Settings → Load demo data** (or the button on the empty dashboard) fills the shop with 6 customers, 4 suppliers, 14 sales, 5 purchases and 3 payments, so staff can practise every screen safely. **Settings → Remove demo data** deletes only those demo records; your real entries stay.
+
+With the demo loaded, the dashboard must show exactly:
+
+| | |
+|---|---|
+| Cement stock | 375 bags |
+| Rod stock | 849.50 kg |
+| Total sales | ৳ 4,13,849 (14 invoices) |
+| Total purchases | ৳ 8,20,500 (5 purchases) |
+| Cash in hand | ৳ 31,300 (received ৳ 3,31,300 − paid ৳ 3,00,000) |
+| Customer dues | ৳ 85,049 |
+| Supplier dues | ৳ 5,20,500 |
+| Stock value | ৳ 4,44,434 |
+
+These figures are checked by the automated tests.
+
+---
+
+## 8. Tests
+
+```powershell
+npm test
+```
+
+58 automated tests cover:
+
+- **Calculations** (`tests/calc.test.js`): stock per product (including Rod in kg with decimals), weighted average cost, every invoice total, discounts and transport, customer and supplier dues and advances, due ageing (oldest bills paid first), ledgers with running balance, dashboard totals, daily chart, search ranking, invoice numbering, validation, Gmail / mobile number clean-up, Bangla-digit input, money rounding (all money is computed in whole paisa, so ৳ totals never drift).
+- **Accounts** (`tests/auth.test.js`): owner sign-up, staff sign-up with the code, sign-in by Gmail or mobile, wrong password and lock-out, log out, sessions, turning accounts off, password reset and change, every entry stamped with its account.
+- **Password hashing on the device** (`tests/auth-crypto.test.js`): the browser's offline sign-in check gives exactly the same result as Node's crypto.
+- **Invoice PDF** (`tests/pdf.test.js`): the downloaded PDF file is valid.
+- **Server and sync** (`tests/server.test.js`): sign-in required, sync push and pull, last-write-wins, rejected bad records, persistence and backups, database reset recovery, access key, live push events, path-traversal protection.
+- **Translation** (`tests/i18n.test.js`): every English text has a Bangla translation, and every word used in the app exists in both languages.
+
+---
+
+## Project layout
+
+```
+Start Our Trade Link.bat   double-click launcher (starts the server, opens the browser)
+server.js                  sync server + static files (no dependencies)
+lib/accounts.js            admin accounts: sign-up, sign-in, sessions, sign-in history
+tools/reset-password.js    owner password recovery (run on the shop PC)
+tools/make-icons.js        regenerates the app icons and otl.ico (npm run icons)
+public/index.html          app shell
+public/js/calc.js          calculation engine (stock, dues, ageing, totals): pure, tested
+public/js/db.js            offline storage (IndexedDB) + two-way sync
+public/js/auth.js          sign-in on the device (online and offline)
+public/js/i18n.js          English / বাংলা dictionary
+public/js/ui.js            formatting, icons, logo, dialogs, print
+public/js/invoice-export.js  invoice PDF / PNG download
+public/js/app.js           all screens
+public/css/styles.css      red / white / black theme, dark + light, mobile, print
+public/sw.js               service worker (offline app)
+tests/                     automated tests (npm test)
+GITHUB_GUIDE.md            how to upload this project to your own GitHub repository
+.github/workflows/pages.yml  runs the tests and publishes the website to GitHub Pages
+data/                      your shop data and accounts (created on first start, never uploaded)
+```
+
+---
+
+# বাংলা: সংক্ষিপ্ত নির্দেশিকা
+
+**ডেভেলপার:** Mahmudul Hasan Pulok · mahmudulhasanpulok33@gmail.com · **হেল্পলাইন:** ০১৬৪২৩৫১৫৮২
+
+**চালু করা:** ডেস্কটপের **Our Trade Link** আইকনে ডাবল-ক্লিক করুন। একটি কালো সার্ভার উইন্ডো খুলবে এবং ব্রাউজারে অ্যাপটি খুলে যাবে (ঠিকানা **http://localhost:3000**)। দোকান চলাকালীন কালো উইন্ডোটি বন্ধ করবেন না (ছোট করে রাখতে পারেন)। ব্রাউজারে *“localhost refused to connect”* দেখালে বুঝবেন সার্ভার চালু নেই: আইকনে ডাবল-ক্লিক করে আবার চালু করুন, তারপর পেজ রিফ্রেশ করুন। একই Wi-Fi-তে থাকা মোবাইলে স্ক্রিনে দেখানো **Network** ঠিকানাটি খুলুন। সব ডিভাইসে একই তথ্য সাথে সাথে দেখা যাবে।
+
+**অ্যাকাউন্ট:** প্রথমবার খুললে **মালিকের অ্যাকাউন্ট** তৈরি করুন (জিমেইল বা মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে)। কর্মচারীরা **অ্যাকাউন্ট খুলুন** থেকে নিজের জিমেইল/মোবাইল, পাসওয়ার্ড এবং মালিকের দেওয়া **সাইন-আপ কোড** দিয়ে অ্যাকাউন্ট খুলবেন (কোডটি শুধু মালিক **অ্যাডমিন অ্যাকাউন্ট** পেজে দেখতে পান)। উপরের ডান কোণের অ্যাকাউন্ট বোতাম থেকে **লগ আউট** করুন। লগ আউট করলেও দোকানের সব তথ্য সংরক্ষিত থাকে; আবার সাইন ইন করলে সব আগের মতো পাবেন। কে কখন সাইন ইন করেছেন এবং কোন হিসাব কে লিখেছেন, সব **অ্যাডমিন অ্যাকাউন্ট** পেজে দেখা যায়। মালিক পাসওয়ার্ড ভুলে গেলে দোকানের কম্পিউটারে `node tools/reset-password.js <জিমেইল বা মোবাইল>` চালান।
+
+**অনলাইন ওয়েবসাইট:** https://pulok1141.github.io/our-trade-link/ — যেকোনো মোবাইল বা কম্পিউটারের ব্রাউজারে খোলা ও ইনস্টল করা যায়, ইন্টারনেট ছাড়াও চলে। ওয়েবসাইটে তথ্য সেই ডিভাইসের ব্রাউজারেই সংরক্ষিত থাকে; অন্য ডিভাইসে নিতে **সেটিংস → ব্যাকআপ ডাউনলোড** ও **ব্যাকআপ থেকে রিস্টোর** ব্যবহার করুন। একাধিক ডিভাইসে লাইভ শেয়ারের জন্য দোকানের কম্পিউটারের সার্ভার ব্যবহার করুন।
+
+**ভাষা ও থিম:** উপরের 🌐 বোতামে English / বাংলা, ☀/🌙 বোতামে লাইট / ডার্ক মোড।
+
+**অফলাইন:** ইন্টারনেট বা সার্ভার বন্ধ থাকলেও বিক্রি, ক্রয় ও জমা সব কাজ চলবে। তথ্য ডিভাইসে সংরক্ষিত থাকবে এবং সংযোগ ফিরলে নিজে থেকেই সার্ভারে চলে যাবে (“অপেক্ষমাণ” সংখ্যা দেখায়)।
+
+**ইনস্টল:** দোকানের কম্পিউটারে Edge/Chrome-এ **Install** বোতাম চাপুন (উপরের বার, সহায়তা পেজ বা সেটিংস)। অ্যাপটি নিজের আইকনে খুলবে এবং ইন্টারনেট ছাড়াও চলবে।
+
+| কাজ | কোথায় |
+|---|---|
+| বিক্রি | **নতুন বিক্রয়** → গ্রাহকের নাম → পণ্য (সিমেন্ট, ইট, বালু, কংক্রিট, লাল বালু, রড) → পরিমাণ ও দর → এখন জমা → **সংরক্ষণ** |
+| ইনভয়েস পাঠানো | ইনভয়েস খুলে **PDF ডাউনলোড** বা **ছবি ডাউনলোড**, অথবা **প্রিন্ট** |
+| তারিখ | আজকের তারিখ নিজে থেকেই বসে; ক্যালেন্ডার বা **আজ** / **গতকাল** বোতামে বদলানো যায় |
+| কার কাছে কত বাকি | **বাকির তালিকা**: মোট বাকি, কোন বিল কতদিন ধরে বাকি; সারিতে চাপলে বিস্তারিত, সেখান থেকেই টাকা জমা নিন |
+| মাল কেনা | **নতুন ক্রয়** |
+| পুরনো বাকি আদায় | **বাকির তালিকা** বা গ্রাহক খুঁজে **টাকা জমা নিন** |
+| সরবরাহকারীকে টাকা দেওয়া | **সরবরাহকারী** → **টাকা পরিশোধ করুন** |
+| নষ্ট / হারানো মাল | **লাইভ মজুদ** → **মজুদ সমন্বয়** |
+| দাম বা একক পরিবর্তন | **পণ্য ও দর** |
+| ভুল সংশোধন | ইনভয়েস খুলে **সম্পাদনা** বা **মুছুন** (ফিরিয়ে আনার সুযোগ আছে) |
+| ব্যাকআপ | **সেটিংস → ব্যাকআপ ডাউনলোড** (নিয়মিত পেনড্রাইভে রাখুন) |
+| প্রশিক্ষণ | **সেটিংস → ডেমো ডেটা লোড করুন**, অনুশীলন শেষে **ডেমো ডেটা মুছুন** |
+| সহায়তা | **সহায়তা ও হেল্পলাইন**: ০১৬৪২৩৫১৫৮২ |
+
+সংখ্যা বাংলা (৫) বা ইংরেজি (5) যেকোনোভাবে লেখা যায়। বিক্রি ফর্মে `Enter` চাপলে পরের ঘরে যায়, `Ctrl+S` চাপলে সংরক্ষণ হয়।
+
+---
+
+© 2026 Our Trade Link · Developed by **Mahmudul Hasan Pulok** (mahmudulhasanpulok33@gmail.com)

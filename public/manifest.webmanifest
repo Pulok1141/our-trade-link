@@ -1,0 +1,24 @@
+{
+  "name": "Our Trade Link — Cement Shop Manager",
+  "short_name": "Our Trade Link",
+  "description": "Live cement stock, sales, purchases and customer dues. Works online and offline, in English and Bangla.",
+  "id": "./",
+  "start_url": "./#/dashboard",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#070708",
+  "theme_color": "#0b0b0d",
+  "categories": ["business", "finance", "productivity"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "icons/logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "New Sale", "short_name": "Sale", "url": "./#/sale/new", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "New Purchase", "short_name": "Purchase", "url": "./#/purchase/new", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Customers", "short_name": "Customers", "url": "./#/customers", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

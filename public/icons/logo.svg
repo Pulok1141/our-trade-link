@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512">
+  <title>Our Trade Link — OTL</title>
+  <defs>
+    <linearGradient id="r" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff3a4c"/>
+      <stop offset="1" stop-color="#c0101f"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="#0b0b0d"/>
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="13.25" fill="none" stroke="#ffffff" stroke-opacity=".14" stroke-width="1.5"/>
+  <ellipse cx="17" cy="32" rx="7" ry="10" fill="none" stroke="url(#r)" stroke-width="4"/>
+  <path d="M28.5 20h13v4h-4.5v20h-4V24h-4.5z" fill="#ffffff"/>
+  <path d="M44 20h4v20h8v4H44z" fill="#ffffff"/>
+  <rect x="8" y="49" width="48" height="3" rx="1.5" fill="url(#r)"/>
+</svg>

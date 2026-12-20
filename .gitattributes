@@ -1,0 +1,5 @@
+# Keep line endings consistent on every computer
+* text=auto
+*.bat text eol=crlf
+*.png binary
+*.ico binary

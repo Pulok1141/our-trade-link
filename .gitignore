@@ -1,0 +1,22 @@
+# Shop data: customers, sales, dues and admin password hashes. Never put this online.
+data/
+backups/
+*.db.json
+accounts.json
+
+# Local tools and editor files
+.claude/
+node_modules/
+.vscode/
+.idea/
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+npm-debug.log*
+
+# System files
+Thumbs.db
+desktop.ini
+.DS_Store
