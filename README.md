@@ -68,8 +68,10 @@ The same app is live, free, at two addresses:
 
 | Address | Host | Updates |
 |---|---|---|
-| **https://pulok1141.github.io/our-trade-link/** | GitHub Pages | automatically, every time the code changes on GitHub (all tests run first; it publishes only if they pass) |
-| **https://ourtradelink.vercel.app/** | Vercel (project `our-trade-link`) | built from this GitHub repository; publish a new version as shown below |
+| **https://pulok1141.github.io/our-trade-link/** | GitHub Pages | automatically, every time the code changes on GitHub |
+| **https://ourtradelink.vercel.app/** | Vercel (project `our-trade-link`) | automatically, at the same time (needs the `VERCEL_TOKEN` secret, see below) |
+
+On every change, GitHub runs all tests first and publishes only if they pass, then publishes the same version to both addresses. The Vercel step waits for Vercel's build and checks that the website really serves the new version.
 
 - Both work on any phone or computer with a browser, install as an app (HTTPS, so phones can install it fully), and keep working with no internet once opened.
 - Free hosts only serve files and cannot run the shop server, so the websites run in **device-only mode**: accounts and shop data are saved **in that browser on that device**. Nobody else, including GitHub or Vercel, can see them.
@@ -79,7 +81,14 @@ The same app is live, free, at two addresses:
 
 Both websites are made by `npm run build` (`tools/build-static.js`): it copies `public/` to `dist/`, switches it to device-only mode and stamps the release on the app files so a browser never mixes old and new files. Your own `public/` folder is not changed. `vercel.json` tells Vercel to run that build, and `.vercelignore` keeps your shop data and accounts from ever being sent to Vercel.
 
-**Publishing a new version on Vercel**, from the project folder on a computer with Node.js (sign in to your Vercel account when asked):
+**Automatic Vercel updates (one-time setup).** GitHub needs a Vercel key to tell Vercel to publish each new version (`tools/deploy-vercel.js` does this):
+
+1. On vercel.com, open **Account Settings → Tokens** (https://vercel.com/account/settings/tokens). Create a token named `our-trade-link GitHub`, with **Scope** set to your Vercel team and an expiration you choose. Copy it (Vercel shows it only once).
+2. On GitHub, open this repository's **Settings → Secrets and variables → Actions → New repository secret** (https://github.com/Pulok1141/our-trade-link/settings/secrets/actions/new). Name: `VERCEL_TOKEN`, Secret: paste the token, then **Add secret**.
+
+GitHub keeps the secret encrypted and hides it in every log; only this workflow can use it. Until it is added, the Vercel step just leaves a note and GitHub Pages still updates. When the token expires, the Vercel step fails (GitHub emails you); make a new token and replace the secret.
+
+**Publishing on Vercel by hand** (if ever needed), from the project folder on a computer with Node.js (sign in to your Vercel account when asked):
 
 ```
 npx vercel login
@@ -209,7 +218,7 @@ These figures are checked by the automated tests.
 npm test
 ```
 
-60 automated tests cover:
+64 automated tests cover:
 
 - **Calculations** (`tests/calc.test.js`): stock per product (including Rod in kg with decimals), weighted average cost, every invoice total, discounts and transport, customer and supplier dues and advances, due ageing (oldest bills paid first), ledgers with running balance, dashboard totals, daily chart, search ranking, invoice numbering, validation, Gmail / mobile number clean-up, Bangla-digit input, money rounding (all money is computed in whole paisa, so ৳ totals never drift).
 - **Accounts** (`tests/auth.test.js`): owner sign-up, staff sign-up with no code, sign-in by Gmail or mobile, wrong password and lock-out, log out, sessions, turning accounts off, password reset and change, every entry stamped with its account.
@@ -218,6 +227,7 @@ npm test
 - **Server and sync** (`tests/server.test.js`): sign-in required, sync push and pull, last-write-wins, rejected bad records, persistence and backups, database reset recovery, access key, live push events, path-traversal protection.
 - **Translation** (`tests/i18n.test.js`): every English text has a Bangla translation, and every word used in the app exists in both languages.
 - **Website build** (`tests/build-static.test.js`): the online copy is in device-only mode, every app file carries the release stamp, all other files are copied unchanged, and your own `public/` folder is never touched.
+- **Vercel publishing** (`tests/deploy-vercel.test.js`): with no key it changes nothing; it publishes the exact commit from this repository, waits for the build and checks the live site; build failures, a missing project or a refused key are reported, and the key never appears in an address or a message.
 
 ---
 
@@ -230,6 +240,7 @@ lib/accounts.js            admin accounts: sign-up, sign-in, sessions, sign-in h
 tools/reset-password.js    owner password recovery (run on the shop PC)
 tools/make-icons.js        regenerates the app icons and otl.ico (npm run icons)
 tools/build-static.js      makes the website copy in dist/ for GitHub Pages and Vercel (npm run build)
+tools/deploy-vercel.js     publishes each new version on Vercel (run by GitHub after the tests pass)
 public/index.html          app shell
 public/js/calc.js          calculation engine (stock, dues, ageing, totals): pure, tested
 public/js/db.js            offline storage (IndexedDB) + two-way sync
@@ -242,7 +253,7 @@ public/css/styles.css      red / white / black theme, dark + light, mobile, prin
 public/sw.js               service worker (offline app)
 tests/                     automated tests (npm test)
 GITHUB_GUIDE.md            how to upload this project to your own GitHub repository
-.github/workflows/pages.yml  runs the tests and publishes the website to GitHub Pages
+.github/workflows/pages.yml  runs the tests, then publishes the website to GitHub Pages and Vercel
 vercel.json                Vercel settings (runs tools/build-static.js, publishes dist/)
 .vercelignore              files never sent to Vercel (shop data, accounts)
 data/                      your shop data and accounts (created on first start, never uploaded)
