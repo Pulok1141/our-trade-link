@@ -701,13 +701,19 @@
       (o.sub ? '<div class="kpi-sub">' + o.sub + '</div>' : '') + '</a>';
   }
 
+  /** How a product's stock stands, the same words and colours on every page. */
+  function stockState(s) {
+    return s.isNegative ? { cls: 'neg', tone: 'b-red', key: 'negative_stock' } : s.isOut ? { cls: 'neg', tone: 'b-red', key: 'out_stock' }
+      : s.isLow ? { cls: 'low', tone: 'b-amber', key: 'low' } : { cls: '', tone: 'b-green', key: 'ok' };
+  }
+
   /** What needs doing today, worked out from the shop's own figures. */
   function todayCard(d, td) {
     if (!S.all('sales').length) return '';
     var x = window.OTLInsights.todayList(d, td), list = [];
     var add = function (ic, href, html, tone) { list.push('<a class="todo-item' + (tone ? ' ' + tone : '') + '" href="' + href + '">' + icon(ic) + '<span>' + html + '</span></a>'); };
-    var now = x.restock.filter(function (r) { return r.urgency === 'now'; });
-    if (x.restock.length) add('stock', '#/reports/restock', T('todo_restock', { p: x.restock.slice(0, 3).map(function (r) { return pname(S.getRaw('products', r.productId)); }).join(', ') }), now.length ? 'hot' : '');
+    var now = x.restock.filter(function (r) { return r.urgency === 'out' || r.urgency === 'now'; });
+    if (x.restock.length) add('stock', '#/reports/restock', T('todo_restock', { p: x.restock.slice(0, 5).map(function (r) { return pname(S.getRaw('products', r.productId)); }).join(', ') + (x.restock.length > 5 ? ' +' + U.loc(x.restock.length - 5) : '') }), now.length ? 'hot' : '');
     if (x.reminders.length) add('bell', '#/reminders', tn('todo_remind_n', x.reminders.length));
     if (x.deliveries.length) add('truck', '#/deliveries', tn('todo_deliver_n', x.deliveries.length));
     if (x.checks.length) add('alert', '#/reports/check', tn('todo_check_n', x.checks.length));
@@ -732,7 +738,7 @@
           (s.items || []).forEach(function (it) { var p = pm[it.productId]; if (p && p.category === 'cement') soldToday += n(it.qty); });
         });
         soldToday = C.round2(soldToday);
-        var cementLow = cement.some(function (p) { return sm[p.id] && (sm[p.id].isLow || sm[p.id].isNegative); });
+        var cementLow = cement.some(function (p) { return sm[p.id] && (sm[p.id].isLow || sm[p.id].isNegative || (sm[p.id].isOut && S.all('purchases').length)); });
         series = C.dailySeries(d, td, 7);
         var weekTotal = series.reduce(function (a, s) { return a + C.toUnits(s.sales); }, 0) / 100;
         var empty = !S.all('sales').length && !S.all('purchases').length && !S.all('customers').length;
@@ -750,12 +756,14 @@
         h += todayCard(d, td);
 
         // alerts
-        var alerts = prods.filter(function (p) { return sm[p.id] && (sm[p.id].isLow || sm[p.id].isNegative); });
+        var isOut = function (p) { return sm[p.id].isOut && !sm[p.id].isNegative; };
+        var out = empty ? [] : prods.filter(isOut); // in a new, empty shop everything is at zero: the welcome box is enough
+        var alerts = prods.filter(function (p) { return !isOut(p) && (sm[p.id].isLow || sm[p.id].isNegative); }).map(function (p) {
+          return esc(t(sm[p.id].isNegative ? 'dash_neg_stock_msg' : 'dash_low_stock_msg', { p: pname(p), n: U.qty(sm[p.id].current, p.unit) }));
+        });
+        if (out.length) alerts.unshift('<b>' + T('dash_out_stock_msg', { p: out.map(pname).join(', ') }) + '</b>');
         if (alerts.length) {
-          h += '<div class="alert-bar">' + icon('alert') + '<div>' + alerts.map(function (p) {
-            var s = sm[p.id];
-            return esc(t(s.isNegative ? 'dash_neg_stock_msg' : 'dash_low_stock_msg', { p: pname(p), n: U.qty(s.current, p.unit) }));
-          }).join('<br>') + '</div><a href="#/stock" class="btn btn-sm btn-soft">' + T('view_all') + '</a></div>';
+          h += '<div class="alert-bar">' + icon('alert') + '<div>' + alerts.join('<br>') + '</div><a href="#/stock" class="btn btn-sm btn-soft">' + T('view_all') + '</a></div>';
         }
 
         h += '<div class="kpi-grid">' +
@@ -781,10 +789,10 @@
         h += '<section class="section"><div class="section-head"><h2>' + T('dash_all_stock') + '</h2><a href="#/stock" class="link">' + T('view_all') + '</a></div><div class="stock-tiles">' +
           prods.map(function (p) {
             var s = sm[p.id];
-            var cls = s.isNegative ? 'neg' : s.isLow ? 'low' : '';
+            var state = stockState(s), cls = state.cls;
             return '<a class="stock-tile ' + cls + '" href="#/stock"><span class="st-ic cat-' + esc(p.category) + '">' + icon(p.category) + '</span>' +
               '<div class="st-main"><span class="st-name">' + esc(pname(p)) + '</span><span class="st-val">' + num(s.current) + ' <small>' + esc(U.unitName(p.unit, s.current)) + '</small></span></div>' +
-              (cls ? '<span class="badge ' + (s.isNegative ? 'b-red' : 'b-amber') + '">' + T(s.isNegative ? 'negative_stock' : 'low') + '</span>' : '') + '</a>';
+              (cls ? '<span class="badge ' + state.tone + '">' + T(state.key) + '</span>' : '') + '</a>';
           }).join('') + '</div></section>';
 
         // chart + top dues
@@ -1741,8 +1749,8 @@
         return pageHead(t('stock_title'), T('stock_sub'), '<a class="btn btn-primary" href="#/purchase/new">' + icon('purchase') + T('new_purchase_btn') + '</a>') +
           '<div class="stock-grid">' + prods.map(function (p) {
             var s = sm[p.id];
-            var status = s.isNegative ? '<span class="badge b-red">' + icon('alert') + T('negative_stock') + '</span>' : s.isLow ? '<span class="badge b-amber">' + icon('alert') + T('low') + '</span>' : '<span class="badge b-green">' + icon('check') + T('ok') + '</span>';
-            return '<section class="card stock-card ' + (s.isNegative ? 'neg' : s.isLow ? 'low' : '') + '">' +
+            var state = stockState(s), status = '<span class="badge ' + state.tone + '">' + icon(state.cls ? 'alert' : 'check') + T(state.key) + '</span>';
+            return '<section class="card stock-card ' + state.cls + '">' +
               '<div class="sc-head"><span class="st-ic cat-' + esc(p.category) + '">' + icon(p.category) + '</span><div><b>' + esc(pname(p)) + '</b><small>' + esc(U.unitLabel(p.unit)) + '</small></div>' + status + '</div>' +
               '<div class="sc-value"><span>' + num(s.current) + '</span><small>' + esc(U.unitName(p.unit, s.current)) + '</small></div>' +
               '<div class="sc-break">' +
@@ -1917,7 +1925,7 @@
               '<td class="r strong" data-label="' + T('sell_rate') + '">' + money(p.sellRate || 0) + '</td>' +
               '<td class="r" data-label="' + T('opening_stock') + '">' + esc(U.qty(p.openingStock || 0, p.unit)) + '</td>' +
               '<td class="r" data-label="' + T('low_alert') + '">' + (p.lowStock ? esc(U.qty(p.lowStock, p.unit)) : '—') + '</td>' +
-              '<td class="r strong" data-label="' + T('current_stock') + '"><span class="' + (s.isNegative ? 'amt neg' : s.isLow ? 'amt warn' : '') + '">' + esc(U.qty(s.current, p.unit)) + '</span></td>' +
+              '<td class="r strong" data-label="' + T('current_stock') + '"><span class="' + (s.isOut ? 'amt neg' : s.isLow ? 'amt warn' : '') + '">' + esc(U.qty(s.current, p.unit)) + '</span></td>' +
               '<td class="r"><div class="row-actions"><button type="button" class="icon-btn" data-print-label="' + p.id + '" title="' + T('label_print') + '" aria-label="' + T('label_print') + '">' + icon('barcode') + '</button><button type="button" class="icon-btn" data-edit="' + p.id + '" title="' + T('edit') + '" aria-label="' + T('edit') + '">' + icon('edit') + '</button>' +
               (p.core ? '' : '<button type="button" class="icon-btn danger" data-del="' + p.id + '" title="' + T('delete') + '" aria-label="' + T('delete') + '">' + icon('trash') + '</button>') + '</div></td></tr>';
           }).join('') + '</tbody></table></div></div>';

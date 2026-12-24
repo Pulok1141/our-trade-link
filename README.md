@@ -18,7 +18,7 @@ A live, multi-device shop manager for a cement and building materials shop. It w
 - **Dates:** today's date is filled in automatically; change it any time (calendar, or the **Today** / **Yesterday** buttons).
 - **Admin accounts:** sign up with a **Gmail address or mobile number**, sign in, log out. Every entry records which account made it.
 - **Search** any customer by name or phone from the top bar (press `/`).
-- **Smart Assistant (AI):** ask about the shop in English or বাংলা, enter a sale by typing or speaking one sentence, read a supplier's bill from a photo, get advice, and have reminder messages written. The basic answers work offline; several online AI models can be switched on (section 8).
+- **Smart Assistant (AI):** ask about the shop in English or বাংলা, enter a sale by typing or speaking one sentence, read a supplier's bill, get advice for the shop, and have reminder messages written. All of it is free and works offline (section 8).
 - **Profit & Reports:** profit by day, product and customer, what to buy next, daily cash closing, unusual entries, Excel (.xlsx) export.
 - **Mobile banking:** bKash, Nagad, Rocket and Upay, with your own numbers, transaction IDs, a check for payments entered twice, and entry from the payment SMS.
 - **Deliveries, credit limits, due reminders, small (thermal) receipts, barcode labels and scanning.**
@@ -268,23 +268,26 @@ These figures are checked by the automated tests.
 
 ---
 
-## 8. Smart Assistant and the online AI
+## 8. Smart Assistant (free)
 
-**Works at once, free and offline:** the built-in assistant calculates its answers on the device (sales, dues, profit, stock, what to buy, unusual entries) and understands a sentence such as *"sold 20 bags cement to Karim at 520, received 5000"*. You always see the entry and press **Save** yourself.
+**Every helper is free, works offline and needs no account or key.** They run inside the app, on your device, from your own figures:
 
-**Several online AI models** can be added on top. They are reached through one service, the Vercel AI Gateway, so there is one bill and no key in the app. Each job uses the model that suits it, and if one does not answer, the next takes over:
+| Helper | What it does |
+|---|---|
+| Questions | Sales, profit, dues, stock, prices, cash, what to buy, unusual entries. Dates work too: *"sales in November"*, *"last 15 days"* |
+| Advice for the shop | The most important things to do now, each with its reason: products that ran out, dues to collect, prices below cost, payments to plan |
+| Sentence to entry | *"sold 20 bags cement to Karim at 520, received 5000"* fills in the sale. You check it and press **Save** |
+| Supplier's bill | Take a photo, copy its writing with the phone (press and hold on the text, or Google Lens), paste it, and the purchase is filled in. Lines where quantity × rate does not match the amount are marked |
+| Reminders | The due message in several polite wordings, in Bangla and English |
 
-| Job | First choice | Then |
-|---|---|---|
-| Questions about the shop, writing messages | Claude Haiku 5.5 | Gemini 2.5 Flash, GPT-5.4 nano |
-| Turning a sentence into an entry | GPT-6 Luna | Gemini 2.5 Flash, GPT-5.4 nano |
-| Reading a supplier's bill from a photo | Gemini 3.8 Flash **and** Claude Sonnet 5.6; where they differ, the line is marked for you to check | Gemini 2.5 Flash, GPT-5.2 |
-| Business advice | Claude Opus 5.6 | GPT-5.2, Gemini 2.5 Flash |
+A product with nothing in stock is always shown as **Out of stock** and as something to buy, whether it was sold before or not.
 
-- **Off until the owner turns it on** (**Settings → Online AI helpers**). Only what a question needs is sent, and the models are asked not to train on it.
-- The AI never saves anything by itself; a person checks and presses **Save**.
-- Limits against surprise costs: 8 questions a minute per person, 80 a day per shop, 600 a day in total.
-- **To switch it on:** in your Vercel account open **AI Gateway** and add a payment method (Vercel gives a small free monthly credit; use above it costs money). Then turn it on in the app's Settings.
+**Optional extra: a free online AI.** It answers freer questions and reads a bill straight from its photo. The website's owner makes a free key at Groq (console.groq.com) and adds it in Vercel as `GROQ_API_KEY`; the shop's owner then turns it on in **Settings → AI helpers**.
+
+- Off until the shop's owner turns it on, because the question then leaves the device. The app says exactly what is sent.
+- Limits: 8 questions a minute per person, 40 a day per shop, 95 a day for the whole website. If it does not answer, the built-in helper does the job.
+- It never saves anything by itself.
+- The paid Vercel AI Gateway is not used. It stays shut unless the website's owner sets `OTL_AI_PAID=1` on purpose.
 
 **About mobile banking:** the app shows your own bKash / Nagad / Rocket / Upay number and the exact steps, and records the payment with its transaction ID. The money goes straight to your wallet. Payments that confirm themselves automatically need a **merchant account** with each company; the app has no access to your wallets.
 
@@ -296,7 +299,7 @@ These figures are checked by the automated tests.
 npm test
 ```
 
-100 automated tests cover:
+105 automated tests cover:
 
 - **Calculations** (`tests/calc.test.js`): stock per product (including Rod in kg with decimals), weighted average cost, every invoice total, discounts and transport, customer and supplier dues and advances, due ageing (oldest bills paid first), ledgers with running balance, dashboard totals, daily chart, search ranking, invoice numbering, validation, Gmail / mobile number clean-up, Bangla-digit input, money rounding (all money is computed in whole paisa, so ৳ totals never drift).
 - **Accounts** (`tests/auth.test.js`): owner sign-up, staff sign-up with no code, sign-in by Gmail or mobile, wrong password and lock-out, log out, sessions, turning accounts off, password reset and change, every entry stamped with its account.
@@ -307,8 +310,8 @@ npm test
 - **Website build** (`tests/build-static.test.js`): the online copy is in device-only mode, every app file carries the release stamp, all other files are copied unchanged, and your own `public/` folder is never touched.
 - **Online accounts and sync** (`tests/cloud.test.js`, with a pretend database): a new account makes a private shop; sign-in from several devices; newest change wins; quiet checks cost one database command; one shop can never read or write another; staff added, turned off (signed out everywhere) and reset by the owner only; password change ends other sign-ins; wrong-password lockout and slowing repeated attempts; large shops sent in pages with Bangla text intact; bad input refused; only the two websites may call it; nightly backups kept 7 days.
 - **Password safety** (`tests/recover.test.js`): "Forgot password?" codes (right, wrong, late, used twice, too many), the mail sender, the password before everything is erased, and mass deletes put back by the server.
-- **Reports, payments, codes and Excel** (`tests/insights.test.js`): profit, restocking, cash closing, unusual entries, payment SMS, QR codes and barcodes, .xlsx files.
-- **Online AI rules** (`tests/cloud.test.js`): off until the owner turns it on, limits, and the next model taking over.
+- **Reports, assistant, payments, codes and Excel** (`tests/insights.test.js`): profit, restocking (every product at zero), advice for the shop, questions with dates, bills read from text, cash closing, unusual entries, payment SMS, QR codes and barcodes, .xlsx files.
+- **Online AI rules** (`tests/cloud.test.js`): off until the owner turns it on, limits, the next model taking over, and nothing asked at all without the owner's own key.
 - **All scripts parse** (`tests/syntax.test.js`): a typo in any app or API file fails the tests before it can be published.
 - **Vercel publishing** (`tests/deploy-vercel.test.js`): with no key it changes nothing; it publishes the exact commit from this repository, waits for the build and checks the live site; build failures, a missing project or a refused key are reported, and the key never appears in an address or a message.
 

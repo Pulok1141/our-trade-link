@@ -116,7 +116,7 @@
 
     function smsHref(phone, text) { var id = C.normalizeIdentifier(phone || ''); return 'sms:' + (id && id.type === 'phone' ? '+88' + id.value : '') + (/iPhone|iPad|iPod/.test(navigator.userAgent) ? '&' : '?') + 'body=' + encodeURIComponent(text); }
 
-    function sendModal(party, text, make, onSent) {
+    function sendModal(party, text, make, onSent, another) {
       var wa = I.waNumber(party.phone);
       U.modal({
         title: t('send_title', { name: party.name }),
@@ -135,7 +135,7 @@
           box.addEventListener('input', links);
           var ml = el.querySelector('[data-mlang]');
           if (ml) ml.addEventListener('change', function (e) { box.value = make(e.target.value); links(); });
-          if (H.smartMessage && make) H.smartMessage(el.querySelector('[data-smart]'), party, function () { return box.value; }, function (s) { box.value = s; links(); });
+          if (H.smartMessage && another) H.smartMessage(el.querySelector('[data-smart]'), party, function () { return box.value; }, function (s) { box.value = s; links(); }, function (i, row) { var l = ml && ml.querySelector(':checked'); return another(i, row, l ? l.value : U.prefs.lang); });
           el.addEventListener('click', function (e) {
             var b = e.target.closest('[data-send]');
             if (!b) return;
@@ -148,6 +148,12 @@
     }
 
     /* ---------- due reminders ---------- */
+
+    /** The first line of a reminder in other words: friendly ones first, a firm one when the due is more than 60 days old. */
+    function otherWords(i, row, lang) {
+      var keys = row.oldestDays > 60 ? ['rem_w4', 'rem_w1', 'rem_w2', 'rem_w3'] : ['rem_w1', 'rem_w2', 'rem_w3'];
+      return inLang(lang, function () { return t(keys[i % keys.length], { name: row.customer.name, shop: H.shopName(), x: money(row.due) }) + (row.oldestDate ? ' ' + t('rem_msg_old', { d: U.date(row.oldestDate) }) : ''); });
+    }
 
     function reminderText(c, lang) {
       var d = H.data(), a = C.dueAging(c, d, 'customer', H.today());
@@ -166,7 +172,7 @@
       sendModal(c, reminderText(c, U.prefs.lang), function (lang) { return reminderText(c, lang); }, function () {
         var now = S.get('customers', customerId);
         if (now && now.remindedOn !== H.today()) S.save('customers', Object.assign({}, now, { remindedOn: H.today() }));
-      });
+      }, otherWords);
     }
 
     function RemindersView() {

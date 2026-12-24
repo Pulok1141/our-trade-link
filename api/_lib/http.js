@@ -49,7 +49,7 @@ function clientIp(req) {
 /**
  * opts.getCloud(): the cloud from api/_lib/cloud.js, or null when no online database is set up
  * opts.origins: extra allowed browser origins
- * opts.aiKey: key for the AI gateway; without it the short-lived token Vercel adds to each request is used
+ * opts.aiKey: key for the online AI; opts.aiToken: true uses the short-lived token Vercel adds to each request (paid gateway only)
  * opts.cronSecret: if set, the nightly backup needs "Authorization: Bearer <secret>"
  */
 function createHandler(opts) {
@@ -128,7 +128,7 @@ function createHandler(opts) {
       token,
       body,
       cronOk,
-      meta: { ip: clientIp(req), ua: String(req.headers['user-agent'] || ''), aiKey: opts.aiKey || String(req.headers['x-vercel-oidc-token'] || '') }
+      meta: { ip: clientIp(req), ua: String(req.headers['user-agent'] || ''), aiKey: opts.aiKey || (opts.aiToken ? String(req.headers['x-vercel-oidc-token'] || '') : '') }
     });
     return send(res, out.status, out.body, origin, out.download);
   };

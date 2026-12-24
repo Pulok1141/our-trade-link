@@ -187,19 +187,20 @@
     function RestockView() {
       var el = null;
       function body() {
-        var plan = I.restockPlan(H.data(), H.today()), buy = plan.filter(function (x) { return x.qty > 0; });
+        var plan = I.restockPlan(H.data(), H.today()), buy = plan.filter(function (x) { return x.need; });
         var total = buy.reduce(function (a, x) { return a + C.toUnits(x.cost); }, 0) / 100;
-        var tone = { now: 'b-red', soon: 'b-amber', ok: 'b-green', idle: 'b-slate' };
+        var tone = { out: 'b-red', now: 'b-red', soon: 'b-amber', ok: 'b-green', idle: 'b-slate' };
+        el.querySelector('[data-buy-all]').hidden = !buy.length;
         return '<div class="notice ' + (buy.length ? '' : 'ok') + '">' + icon(buy.length ? 'alert' : 'check') + '<span>' + (buy.length ? T('restock_need', { n: U.loc(buy.length), x: money(total) }) : T('restock_none')) + '</span></div>' +
           '<div class="card table-card"><div class="table-wrap"><table class="table responsive"><thead><tr><th>' + T('product') + '</th><th class="r">' + T('current_stock') + '</th><th class="r">' + T('restock_per_day') + '</th><th>' + T('restock_lasts') + '</th><th class="r">' + T('restock_buy') + '</th><th class="r">' + T('restock_cost') + '</th><th class="r">' + T('actions') + '</th></tr></thead><tbody>' +
           plan.map(function (x) {
             var sup = x.supplierId ? partyName('suppliers', x.supplierId) : '';
-            return '<tr><td data-label="' + T('product') + '"><b>' + esc(pnameOf(x.productId)) + '</b>' + (sup ? '<small class="cell-sub">' + esc(sup) + '</small>' : '') + '</td>' +
-              '<td class="r" data-label="' + T('current_stock') + '"><span class="' + (x.isNegative ? 'amt neg' : x.isLow ? 'amt warn' : '') + '">' + esc(U.qty(x.current, x.unit)) + '</span></td>' +
+            return '<tr><td data-label="' + T('product') + '"><div><b>' + esc(pnameOf(x.productId)) + '</b>' + (sup ? '<small class="cell-sub">' + esc(sup) + '</small>' : '') + '</div></td>' +
+              '<td class="r" data-label="' + T('current_stock') + '"><span class="' + (x.isOut ? 'amt neg' : x.isLow ? 'amt warn' : '') + '">' + esc(U.qty(x.current, x.unit)) + '</span></td>' +
               '<td class="r" data-label="' + T('restock_per_day') + '">' + (x.perDay ? esc(U.qty(x.perDay, x.unit)) : '—') + '</td>' +
-              '<td data-label="' + T('restock_lasts') + '"><span class="badge ' + tone[x.urgency] + '">' + T('urg_' + x.urgency) + '</span>' + (x.daysLeft != null ? '<small class="cell-sub">' + (x.runsOut ? T('restock_until', { n: U.loc(x.daysLeft), d: U.date(x.runsOut) }) : T('restock_long')) + '</small>' : '') + '</td>' +
-              '<td class="r strong" data-label="' + T('restock_buy') + '">' + (x.qty ? esc(U.qty(x.qty, x.unit)) : '—') + '</td><td class="r" data-label="' + T('restock_cost') + '">' + (x.qty ? money(x.cost) : '—') + '</td>' +
-              '<td class="r">' + (x.qty ? '<button type="button" class="btn btn-soft btn-sm" data-buy="' + esc(x.productId) + '">' + icon('purchase') + T('restock_order') + '</button>' : '') + '</td></tr>';
+              '<td data-label="' + T('restock_lasts') + '"><div><span class="badge ' + tone[x.urgency] + '">' + T('urg_' + x.urgency) + '</span>' + (x.isOut ? '' : x.daysLeft != null ? '<small class="cell-sub">' + (x.runsOut ? T('restock_until', { n: U.loc(x.daysLeft), d: U.date(x.runsOut) }) : T('restock_long')) + '</small>' : '') + '</div></td>' +
+              '<td class="r strong" data-label="' + T('restock_buy') + '">' + (x.qty ? esc(U.qty(x.qty, x.unit)) : x.need ? T('restock_any') : '—') + '</td><td class="r" data-label="' + T('restock_cost') + '">' + (x.qty ? money(x.cost) : '—') + '</td>' +
+              '<td class="r">' + (x.need ? '<button type="button" class="btn btn-soft btn-sm" data-buy="' + esc(x.productId) + '">' + icon('purchase') + T('restock_order') + '</button>' : '') + '</td></tr>';
           }).join('') + '</tbody></table></div></div><p class="hint">' + T('restock_note') + '</p>';
       }
       return {
@@ -213,10 +214,10 @@
           el.addEventListener('click', function (e) {
             var one = e.target.closest('[data-buy]'), all = e.target.closest('[data-buy-all]');
             if (!one && !all) return;
-            var plan = I.restockPlan(H.data(), H.today()).filter(function (x) { return x.qty > 0 && (all || x.productId === one.dataset.buy); });
+            var plan = I.restockPlan(H.data(), H.today()).filter(function (x) { return x.need && (all || x.productId === one.dataset.buy); });
             if (!plan.length) { U.toast(t('restock_none'), 'info'); return; }
             var sup = plan.map(function (x) { return x.supplierId; }).filter(Boolean);
-            H.prefill('purchase', { partyId: sup.length && sup.every(function (x) { return x === sup[0]; }) ? sup[0] : null, items: plan.map(function (x) { return { productId: x.productId, qty: String(x.qty), rate: x.rate ? String(x.rate) : '' }; }) });
+            H.prefill('purchase', { partyId: sup.length && sup.every(function (x) { return x === sup[0]; }) ? sup[0] : null, items: plan.map(function (x) { return { productId: x.productId, qty: x.qty ? String(x.qty) : '', rate: x.rate ? String(x.rate) : '' }; }) });
           });
         },
         refresh: function () { if (el) el.querySelector('[data-body]').innerHTML = body(); }

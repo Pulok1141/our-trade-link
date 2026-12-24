@@ -126,3 +126,106 @@ test('QR codes and barcodes', () => {
     assert.equal((Q.readLine(Float32Array.from(line)) || {}).text, code);
   }
 });
+
+/** The owner's own case: cement in stock, every other product at zero and never sold. */
+function nearlyEmpty() {
+  const p = (id, category, unit, buyRate, sellRate, lowStock) => ({ id, category, core: true, unit, name_en: category[0].toUpperCase() + category.slice(1), name_bn: '', buyRate, sellRate, lowStock, openingStock: 0 });
+  return {
+    products: [p('cem', 'cement', 'bag', 490, 520, 50), p('bri', 'bricks', 'piece', 11, 13, 1000), p('con', 'concrete', 'bag', 150, 180, 30), p('red', 'redsand', 'bag', 70, 90, 50), p('rod', 'rod', 'kg', 92, 98, 500), p('own', 'other', 'piece', 0, 0, 0)],
+    suppliers: [{ id: 's1', name: 'yyyy' }], customers: [{ id: 'c1', name: 'Abdul Karim' }],
+    purchases: [{ id: 'pu', no: 'PUR-1', date: D(3), supplierId: 's1', items: [it('cem', 100, 490)], paid: 0 }],
+    sales: [{ id: 'sa', no: 'INV-1', date: D(2), customerId: 'c1', items: [it('cem', 10, 520)], paid: 5200, method: 'cash' }], payments: [], adjustments: [], settings: []
+  };
+}
+
+test('a product with nothing in stock is always to be bought, sold before or not', () => {
+  const d = nearlyEmpty(), plan = I.restockPlan(d, TODAY), get = (id) => plan.find((x) => x.productId === id);
+  assert.deepEqual(plan.filter((x) => x.need).map((x) => x.productId).sort(), ['bri', 'con', 'own', 'red', 'rod']);
+  for (const id of ['bri', 'con', 'red', 'rod', 'own']) assert.deepEqual([get(id).urgency, get(id).current], ['out', 0], id);
+  assert.deepEqual([get('cem').urgency, get('cem').current, get('cem').perDay, get('cem').daysLeft, get('cem').need], ['ok', 90, 1.43, 63, false]);
+  assert.deepEqual([get('bri').qty, get('con').qty, get('rod').qty, get('own').qty], [2000, 60, 1000, 0], 'twice the alert level; no level and no sales: the owner decides');
+  assert.equal(I.todayList(d, TODAY).restock.length, 5);
+  const sheet = I.factSheet(d, TODAY);
+  assert.equal(sheet.products.filter((p) => /OUT OF STOCK/.test(p.status)).length, 5, 'the online AI is told the same');
+  // after buying what was suggested nothing is low any more
+  d.purchases.push({ id: 'p2', date: TODAY, supplierId: 's1', items: plan.filter((x) => x.qty).map((x) => it(x.productId, x.qty, x.rate)), paid: 0 });
+  assert.deepEqual(I.restockPlan(d, TODAY).filter((x) => x.need).map((x) => x.productId), ['own']);
+  // sold out, and sold more than there was
+  d.sales.push({ id: 's2', date: TODAY, customerId: 'c1', items: [it('cem', 90, 520), it('con', 70, 180)], paid: 0 });
+  const now = I.restockPlan(d, TODAY);
+  assert.deepEqual(['cem', 'con'].map((id) => { const x = now.find((y) => y.productId === id); return [x.urgency, x.current, x.need, x.qty > 0]; }), [['out', 0, true, true], ['out', -10, true, true]]);
+});
+
+test('advice for the shop comes from its own figures, the most important first', () => {
+  const d = nearlyEmpty(), kinds = () => I.shopAdvice(d, TODAY).items.map((x) => x.type);
+  let a = I.shopAdvice(d, TODAY);
+  assert.equal(a.items[0].type, 'out');
+  assert.deepEqual([a.sales, a.bills, a.profit], [5200, 1, 300]);
+  const owe = a.items.find((x) => x.type === 'paylow');
+  assert.deepEqual([owe.supplier.name, owe.due, owe.cash], ['yyyy', 49000, 5200]);
+  d.sales.push({ id: 's3', no: 'INV-3', date: D(20), customerId: 'c1', items: [it('cem', 5, 480)], paid: 400, method: 'cash' });
+  a = I.shopAdvice(d, TODAY);
+  const due = a.items.find((x) => x.type === 'due');
+  assert.deepEqual([due.customer.id, due.due, due.total], ['c1', 2000, 2000]);
+  assert.ok(kinds().includes('check'), 'sold below the buying cost');
+  d.products[0].sellRate = 450; d.sales = [];
+  assert.deepEqual(I.shopAdvice(d, TODAY).items.find((x) => x.type === 'loss'), { productId: 'cem', rate: 450, cost: 490, type: 'loss', weight: 88 });
+  assert.ok(kinds().includes('start'));
+  const empty = { products: [], sales: [], purchases: [], customers: [], suppliers: [], payments: [], adjustments: [], settings: [] };
+  assert.deepEqual(I.shopAdvice(empty, TODAY).items.map((x) => x.type), ['start']);
+  for (const lang of ['en', 'bn']) for (const k of ['out', 'low', 'due', 'limit', 'loss', 'thin', 'cost', 'down', 'quiet', 'pay', 'paylow', 'slow', 'check', 'deliver', 'best', 'start']) assert.ok(L[lang]['a_' + k] && L[lang]['a_' + k + '_t'], lang + ' ' + k);
+});
+
+test('more questions, and dates named in them', () => {
+  const u = (q) => { const r = I.understand(q, shop(), TODAY); return r && [r.topic, r.dates ? r.dates.join(' ') : r.range, r.customerId || r.supplierId || r.productId]; };
+  for (const q of ['What should I buy?', 'which product is out of stock', 'কোন পণ্যের স্টক শেষ', 'what do I need to buy now']) assert.equal(u(q)[0], 'restock', q);
+  assert.deepEqual(u('should I buy bricks'), ['restock', '', 'bri']);
+  assert.deepEqual(u('How much did I sell in the last 15 days?'), ['sales', '2026-12-06 2026-12-20', null]);
+  assert.deepEqual(u('গত ১৫ দিনে কত বিক্রি'), ['sales', '2026-12-06 2026-12-20', null]);
+  assert.deepEqual(u('profit in November'), ['profit', '2026-11-01 2026-11-30', null]);
+  assert.deepEqual(u('নভেম্বর মাসে কত লাভ'), ['profit', '2026-11-01 2026-11-30', null]);
+  assert.deepEqual(u('sales on 10 December'), ['sales', '2026-12-10 2026-12-10', null]);
+  assert.deepEqual(u('sales on 10/12/2026'), ['sales', '2026-12-10 2026-12-10', null]);
+  assert.deepEqual(u('sales in december'), ['sales', '2026-12-01 2026-12-20', null]);
+  assert.deepEqual(u('sales on 25 December'), ['sales', '2025-12-25 2025-12-25', null], 'a day still to come means last year');
+  assert.equal(u('May I see the sales today')[1], 'today');
+  assert.deepEqual(u('how much did I sell yesterday')[1], 'yesterday');
+  assert.equal(u('give me advice for my shop')[0], 'advice');
+  assert.equal(u('ব্যবসা কেমন চলছে')[0], 'advice');
+  assert.deepEqual(u('cement price'), ['price', '', 'cem']);
+  assert.equal(u('সিমেন্টের দাম কত')[0], 'price');
+  assert.equal(u('how much cash do I have')[0], 'cash');
+  assert.equal(u('balance of Karim')[0], 'due');
+  assert.equal(u('how many customers do I have')[0], 'count');
+  assert.equal(u('what is my stock value')[0], 'stockValue');
+  assert.equal(u('কী কী কেনা দরকার')[0], 'restock');
+  for (const q of ['which products are finished', 'কোন পণ্য কম আছে', 'কী কী শেষ', 'is anything empty']) assert.equal(u(q)[0], 'restock', q);
+  assert.deepEqual(u('what did Karim buy'), ['sales', 'all', 'c1'], 'no period named: everything, not only today');
+  const both = I.understand('how much cement did Karim buy', shop(), TODAY);
+  assert.deepEqual([both.topic, both.range, both.productId, both.customerId], ['sales', 'all', 'cem', 'c1']);
+  assert.deepEqual(u('করিম কত সিমেন্ট কিনেছে'), ['sales', 'all', 'c1']);
+  assert.deepEqual(u('how much did Karim pay'), ['received', 'all', 'c1']);
+  const d2 = nearlyEmpty(); d2.customers.push({ id: 'c2', name: 'Rahim Mia' }); d2.sales.push({ id: 'sb', date: TODAY, customerId: 'c2', items: [it('cem', 7, 520)], paid: 0 });
+  const kar = I.profitReport(I.onlyParty(d2, 'c1', null), D(30), TODAY);
+  assert.deepEqual([kar.byProduct[0].qty, kar.billed, kar.received, kar.profit], [10, 5200, 5200, 300], 'only that customer');
+  assert.deepEqual(I.boughtOf(d2, 'cem', D(30), TODAY), { qty: 100, amount: 49000 });
+  assert.deepEqual(u('did I make a loss'), ['profit', 'month', null]);
+  assert.equal(u('top customers')[0], 'top');
+  assert.equal(u('how much did customers pay this week')[0], 'received');
+  assert.equal(u('any mistakes')[0], 'check');
+});
+
+test('a supplier bill is read from its text, free and on the device', () => {
+  const b = (s) => { const r = I.parseBill(s, shop()); return { items: r.items.map((x) => [x.productId, x.qty, x.rate, x.sure]), total: r.total, paid: r.paid, ok: r.totalMatches, date: r.date, supplier: r.supplier }; };
+  assert.deepEqual(b('Rahman Cement Traders\nPhone 01711000001\nDate: 18/12/2026\n1. Cement 50 bag 490 24,500\n2. Rod 200 kg 92 18,400\nTotal 42,900\nPaid 20,000'),
+    { items: [['cem', 50, 490, true], ['rod', 200, 92, true]], total: 42900, paid: 20000, ok: true, date: '2026-12-18', supplier: 'Rahman Cement Traders' });
+  assert.deepEqual(b('সিমেন্ট ৫০ বস্তা ৪৯০ ২৪৫০০\nরড ২০০ কেজি ৯২ ১৮৪০০\nমোট ৪২৯০০').items, [['cem', 50, 490, true], ['rod', 200, 92, true]]);
+  assert.deepEqual(b('Cement 490 50 24500').items, [['cem', 50, 490, true]], 'rate written before the quantity');
+  assert.deepEqual(b('Cement 50 bag 490').items, [['cem', 50, 490, false]], 'no amount to check with');
+  assert.deepEqual(b('Cement 50 bag 24500').items, [['cem', 50, 490, false]], 'only the amount was written');
+  assert.deepEqual(b('Rod 10 mm 200 kg 92 18400').items, [['rod', 200, 92, true]], 'a size is not a quantity');
+  assert.deepEqual(b('Cement\nRod\n50\n200\n490\n92\n24500\n18400\nTotal\n42900').items, [['cem', 50, 490, true], ['rod', 200, 92, true]], 'copied column by column');
+  assert.deepEqual(b('Paint 3 500 1500').items, [['', 3, 500, false]]);
+  assert.equal(I.parseBill('hello there', shop()).readable, false);
+  assert.equal(I.parseBill('', shop()).readable, false);
+});

@@ -237,7 +237,8 @@
     var low = toUnits(product.lowStock);
     return {
       opening: opening, purchased: purchased, sold: sold, adjusted: adjusted, current: current,
-      avgCost: avgCost, value: value, isLow: low > 0 && current <= low && (opening !== 0 || purchased !== 0 || sold !== 0 || adjusted !== 0), isNegative: current < 0
+      avgCost: avgCost, value: value, isLow: low > 0 && current <= low && (opening !== 0 || purchased !== 0 || sold !== 0 || adjusted !== 0), isNegative: current < 0,
+      isOut: current <= 0 // nothing left (or never bought yet)
     };
   }
 
@@ -246,7 +247,7 @@
     return {
       opening: fromUnits(u.opening), purchased: fromUnits(u.purchased), sold: fromUnits(u.sold),
       adjusted: fromUnits(u.adjusted), current: fromUnits(u.current), avgCost: fromUnits(u.avgCost),
-      value: fromUnits(u.value), isLow: u.isLow, isNegative: u.isNegative
+      value: fromUnits(u.value), isLow: u.isLow, isNegative: u.isNegative, isOut: u.isOut
     };
   }
 

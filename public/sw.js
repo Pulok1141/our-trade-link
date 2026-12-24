@@ -7,7 +7,7 @@
  */
 'use strict';
 
-const VERSION = 'otl-v2.0.0';
+const VERSION = 'otl-v2.1.0';
 const FONT_CACHE = 'otl-fonts-v1';
 const SHELL = [
   './',

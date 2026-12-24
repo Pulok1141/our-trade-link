@@ -27,6 +27,7 @@ async function fetch(url, init) {
   const req = JSON.parse(init.body);
   calls.push({ url, model: req.model, req, headers: init.headers });
   const no = refuse[req.model] || refuse['*'];
+  if (/groq/.test(url) && (req.providerOptions || req.max_tokens || !(req.max_completion_tokens <= 2200) || JSON.stringify(req.messages).length > 5e6)) return reply(400, { error: { message: 'wrong fields for this service' } });
   if (no) return reply(no, { error: { message: no === 403 ? 'Customer verification required' : 'refused', type: no === 403 ? 'customer_verification_required' : 'error' } });
   const a = answerFor(req);
   return reply(200, { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: typeof a === 'string' ? a : JSON.stringify(a) } }] });

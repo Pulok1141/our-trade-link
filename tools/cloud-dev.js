@@ -47,11 +47,11 @@ function start(opts) {
     sendCode: async (m) => { mails.push(m); if (!opts.quiet) console.log('  pretend mail to ' + m.to + ': code ' + m.code); },
     sendChanged: async (m) => { mails.push(Object.assign({ changed: true }, m)); }
   };
-  const cloud = createCloud({ mail, redis: createUpstash({ url: 'https://memory.local', token: 'dev', fetch: mem.fetch }), ai: opts.ai || createAi({ fetch: require('./fake-ai.js').fetch }), log: opts.quiet ? () => {} : (...a) => console.log(...a) });
+  const cloud = createCloud({ mail, redis: createUpstash({ url: 'https://memory.local', token: 'dev', fetch: mem.fetch }), ai: opts.ai || createAi({ provider: opts.aiProvider || process.env.OTL_DEV_AI || 'groq', fetch: require('./fake-ai.js').fetch }), log: opts.quiet ? () => {} : (...a) => console.log(...a) });
   let dbOn = !opts.noDb;
   const api = createHandler({
     getCloud: () => (dbOn ? cloud : null),
-    aiKey: 'pretend', // answers come from tools/fake-ai.js: no real AI is asked, nothing leaves this computer
+    aiKey: opts.aiKey !== undefined ? opts.aiKey : process.env.OTL_DEV_AI === 'none' ? '' : 'pretend', // answers come from tools/fake-ai.js: no real AI is asked, nothing leaves this computer
     origins: ['http://localhost:' + pagesPort, 'http://127.0.0.1:' + pagesPort]
   });
 

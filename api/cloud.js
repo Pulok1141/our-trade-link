@@ -13,6 +13,9 @@ const { createMailer } = require('./_lib/mail.js');
 
 let cloud;
 
+// Online AI: free with the owner's own free Groq key. The paid AI gateway stays shut unless OTL_AI_PAID=1 is set on purpose.
+const freeAi = () => env('GROQ_API_KEY'), paidAi = () => !freeAi() && process.env.OTL_AI_PAID === '1';
+
 function env(...names) {
   for (const n of names) if (process.env[n]) return process.env[n];
   return '';
@@ -27,14 +30,15 @@ function getCloud() {
     const m = /^rediss?:\/\/[^:]*:([^@]+)@([^:/]+)/.exec(env('KV_URL', 'REDIS_URL'));
     if (m && /\.upstash\.io$/.test(m[2])) { url = 'https://' + m[2]; token = decodeURIComponent(m[1]); }
   }
-  cloud = url && token ? createCloud({ redis: createUpstash({ url, token }), ai: createAi({ log: (...a) => console.log(...a) }), mail: createMailer({ user: env('OTL_MAIL_USER'), pass: env('OTL_MAIL_PASSWORD') }), log: (...a) => console.log(...a) }) : null;
+  cloud = url && token ? createCloud({ redis: createUpstash({ url, token }), ai: createAi({ provider: paidAi() ? 'gateway' : 'groq', log: (...a) => console.log(...a) }), mail: createMailer({ user: env('OTL_MAIL_USER'), pass: env('OTL_MAIL_PASSWORD') }), log: (...a) => console.log(...a) }) : null;
   return cloud;
 }
 
 const handler = createHandler({
   getCloud,
   origins: env('OTL_ALLOWED_ORIGINS').split(',').map((s) => s.trim()).filter(Boolean),
-  aiKey: env('AI_GATEWAY_API_KEY'), // not needed on Vercel, where the project signs in to the AI gateway by itself
+  aiKey: freeAi() || (paidAi() ? env('AI_GATEWAY_API_KEY') : ''),
+  aiToken: paidAi(), // on Vercel the project can sign in to the gateway by itself
   cronSecret: env('CRON_SECRET')
 });
 

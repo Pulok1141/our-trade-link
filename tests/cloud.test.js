@@ -420,3 +420,41 @@ test('AI helpers: off until the owner turns them on, several models, next one ta
     assert.ok(!JSON.stringify(fake.calls.map((c) => c.req)).includes('owner@gmail.com'), 'the account name is never sent to an AI');
   } finally { fake.reset(); await app.close(); }
 });
+
+test('the free online AI: its own service and limits, a new yes is asked, and the paid one stays shut', async () => {
+  const fake = require('../tools/fake-ai.js');
+  fake.reset();
+  const { createAi, GROQ, fit } = require('../api/_lib/ai.js');
+  const app = await start({ ai: createAi({ provider: 'groq', fetch: fake.fetch }), aiKey: 'pretend' });
+  try {
+    const a = (await call(app, 'POST', 'auth/signup', owner)).json;
+    // a shop that said yes to another company before
+    const key = 'otl:s:' + a.token.split('.')[0] + ':info';
+    app.mem.exec(['SET', key, JSON.stringify(Object.assign(JSON.parse(app.mem.dump(key)), { ai: { on: true } }))]);
+    let r = await call(app, 'GET', 'ai/status', null, a.token);
+    assert.deepEqual([r.json.ready, r.json.on, r.json.provider], [true, false, 'groq']);
+    r = await call(app, 'POST', 'ai/switch', { on: true }, a.token);
+    assert.equal(r.json.on, true);
+    r = await call(app, 'POST', 'ai/advice', { facts: { today: 1 }, lang: 'en' }, a.token);
+    assert.equal(r.status, 200);
+    assert.equal(r.json.model, 'openai/gpt-oss-120b');
+    assert.ok(fake.calls.every((c) => c.url === GROQ), 'only the free service is asked');
+    assert.equal(fake.calls[0].req.response_format.json_schema.strict, true);
+    fake.setRefuse({ 'openai/gpt-oss-120b': 429 });
+    r = await call(app, 'POST', 'ai/ask', { question: 'How are sales?', facts: {}, lang: 'en' }, a.token);
+    assert.equal(r.json.model, 'openai/gpt-oss-20b', 'the next model answers');
+    fake.setRefuse({});
+    r = await call(app, 'POST', 'ai/bill', { image: 'data:image/jpeg;base64,AAAA', products: [{ id: 'p1', name: 'Cement' }], suppliers: [] }, a.token);
+    assert.deepEqual([r.status, r.json.readers, r.json.items[0].sure], [200, ['qwen/qwen3.8-27b'], false], 'one reader: every line is to be checked');
+    const big = { a: 1, customers_owing: Array.from({ length: 40 }, (_, i) => ({ name: 'Customer number ' + i, due: 1000 + i })), products: Array.from({ length: 200 }, (_, i) => ({ name: 'Product ' + i, status: 'enough', stock: i })) };
+    assert.ok(JSON.stringify(fit(big, 3000)).length <= 3000 && big.products.length === 200);
+  } finally { fake.reset(); await app.close(); }
+  // no key: even with Vercel's own token nothing is asked, so nothing can be charged
+  const none = await start({ ai: createAi({ provider: 'groq', fetch: fake.fetch }) });
+  try {
+    const b = (await call(none, 'POST', 'auth/signup', owner)).json;
+    const res = await fetch(none.base + '/api/ai/status', { headers: { Authorization: 'Bearer ' + b.token, 'x-vercel-oidc-token': 'vercel' } });
+    assert.equal((await res.json()).ready, false);
+    assert.equal(fake.calls.length, 0);
+  } finally { await none.close(); }
+});

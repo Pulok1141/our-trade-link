@@ -130,6 +130,23 @@
     };
   }
 
+  /** The shop's data with one person's bills only, for questions such as "how much cement did Karim buy?". */
+  function onlyParty(data, customerId, supplierId) {
+    if (!customerId && !supplierId) return data;
+    return Object.assign({}, data, customerId ? {
+      sales: (data.sales || []).filter(function (s) { return s.customerId === customerId; }),
+      payments: (data.payments || []).filter(function (p) { return p.partyType === 'customer' && p.partyId === customerId; })
+    } : { purchases: (data.purchases || []).filter(function (p) { return p.supplierId === supplierId; }) });
+  }
+  /** How much of one product was bought from suppliers. */
+  function boughtOf(data, productId, from, to) {
+    var q = 0, a = 0;
+    active(data.purchases).forEach(function (p) {
+      if (inRange(p.date, from, to)) (p.items || []).forEach(function (it) { if (it.productId === productId) { q += toU(it.qty); a += C.lineUnits(it.qty, it.rate); } });
+    });
+    return { qty: fromU(q), amount: fromU(a) };
+  }
+
   /** First and last day with a sale or purchase (for "All time"). */
   function dataSpan(data, today) {
     var min = '', max = '';
@@ -232,7 +249,9 @@
 
   /**
    * For every product: how fast it sells, when it will run out and how much to buy for the next 30 days.
-   * urgency: 'now' (empty, low, or 3 days left), 'soon' (10 days left), 'ok', 'idle' (no sale in 30 days)
+   * urgency: 'out' (nothing in stock, whether it sells or not), 'now' (low, or 3 days left), 'soon' (10 days left),
+   *          'ok' (enough), 'idle' (in stock, but no sale in 30 days).   need = should be bought
+   * qty is 0 for an empty product with no sales and no low-stock alert: there is nothing to work an amount out from.
    */
   function restockPlan(data, today) {
     var from30 = C.addDays(today, -29), sold = {}, first = {}, lastBuy = {}, cm = costMap(data);
@@ -245,23 +264,22 @@
     active(data.purchases).slice().sort(C.byDateAsc).forEach(function (p) {
       (p.items || []).forEach(function (it) { lastBuy[it.productId] = { supplierId: p.supplierId, rate: C.round2(it.rate), date: p.date }; });
     });
-    var rank = { now: 0, soon: 1, ok: 2, idle: 3 };
+    var rank = { out: 0, now: 1, soon: 2, ok: 3, idle: 4 };
     return active(data.products).map(function (p) {
       var st = C.productStock(p, data), s = sold[p.id] || 0;
       var days = first[p.id] ? Math.max(7, Math.min(30, C.daysBetween(first[p.id], today) + 1)) : 30;
       var perDay = s / 100 / days, left = perDay > 0 ? Math.max(0, st.current) / perDay : null;
-      var urgency = perDay > 0
-        ? (st.current <= 0 || st.isLow || left <= 3 ? 'now' : left <= 10 ? 'soon' : 'ok')
-        : (st.isNegative || st.isLow ? 'now' : 'idle');
-      var target = perDay > 0 ? perDay * 30 : (p.lowStock || 0) * 2;
-      var qty = urgency === 'ok' || urgency === 'idle' ? 0 : niceQty(Math.max(target, p.lowStock || 0) - st.current);
+      var urgency = st.isOut ? 'out' : st.isLow || (left != null && left <= 3) ? 'now' : left == null ? 'idle' : left <= 10 ? 'soon' : 'ok';
+      var need = urgency === 'out' || urgency === 'now' || urgency === 'soon';
+      // enough for 30 days and well above the low-stock alert
+      var qty = need ? niceQty(Math.max(perDay * 30, (Number(p.lowStock) || 0) * 2) - Math.max(0, st.current)) : 0;
       var buy = lastBuy[p.id] || {}, rate = buy.rate || p.buyRate || unitCost(cm, p.id) || 0;
       return {
         productId: p.id, unit: p.unit, current: st.current, perDay: Math.round(perDay * 100) / 100, basedOnDays: days,
         daysLeft: left == null ? null : Math.floor(left), runsOut: left == null || left > 365 ? null : C.addDays(today, Math.floor(left)),
-        qty: qty, rate: rate, cost: C.lineAmount(qty, rate), supplierId: buy.supplierId || null, urgency: urgency, isLow: st.isLow, isNegative: st.isNegative
+        qty: qty, rate: rate, cost: C.lineAmount(qty, rate), supplierId: buy.supplierId || null, urgency: urgency, need: need, isLow: st.isLow, isNegative: st.isNegative, isOut: st.isOut
       };
-    }).sort(function (a, b) { return rank[a.urgency] - rank[b.urgency] || (a.daysLeft == null ? 1e9 : a.daysLeft) - (b.daysLeft == null ? 1e9 : b.daysLeft); });
+    }).sort(function (a, b) { return rank[a.urgency] - rank[b.urgency] || (a.perDay > 0 ? 0 : 1) - (b.perDay > 0 ? 0 : 1) || (a.daysLeft == null ? 1e9 : a.daysLeft) - (b.daysLeft == null ? 1e9 : b.daysLeft); });
   }
 
   /* ---------- customers: reminders, credit limit, usual order ---------- */
@@ -507,18 +525,23 @@
   }
 
   var ASK = {
-    profit: ['profit', 'margin', 'labh', 'lav', 'লাভ', 'মুনাফা'],
-    restock: ['restock', 'reorder', 'run out', 'running out', 'need to buy', 'should i buy', 'should we buy', 'what to buy', 'low stock', 'running low', 'is low', 'kinte hobe', 'kinbo', 'কিনতে হবে', 'কিনব', 'কেনা দরকার', 'শেষ হবে', 'ফুরাবে', 'কী কিনব', 'কি কিনব'],
+    advice: ['advice', 'advise', 'suggestion', 'suggest', 'what should i do', 'what to do', 'how is my shop', 'how is the shop', 'how is my business', 'how is business', 'poramorsho', 'ki korbo', 'পরামর্শ', 'কী করব', 'কি করব', 'কী করা উচিত', 'কি করা উচিত', 'ব্যবসা কেমন', 'দোকান কেমন'],
+    stockValue: ['stock value', 'value of stock', 'value of my stock', 'stock worth', 'worth of stock', 'স্টকের দাম', 'স্টকের মূল্য', 'মজুদের দাম', 'মজুদের মূল্য', 'মালের দাম'],
+    cash: ['cash balance', 'cash in hand', 'how much cash', 'balance', 'money do i have', 'money do we have', 'koto cash', 'ব্যালেন্স', 'হাতে কত', 'কত ক্যাশ', 'ক্যাশ কত', 'কত টাকা আছে', 'ক্যাশে কত'],
+    count: ['how many customers', 'how many customer', 'number of customers', 'how many suppliers', 'how many supplier', 'number of suppliers', 'কতজন গ্রাহক', 'কত জন গ্রাহক', 'গ্রাহক কতজন', 'গ্রাহক কত জন', 'কতজন সাপ্লায়ার', 'কত জন সাপ্লায়ার'],
+    price: ['price', 'prices', 'rate', 'rates', 'dam koto', 'koto dam', 'দাম', 'রেট'],
+    profit: ['profit', 'profits', 'loss', 'losing', 'লোকসান', 'ক্ষতি', 'margin', 'labh', 'lav', 'লাভ', 'মুনাফা'],
+    restock: ['finished', 'empty', 'low on', 'কম আছে', 'কমে গেছে', 'স্টক কম', 'কী কী শেষ', 'কি কি শেষ', 'কোনটা শেষ', 'কোনগুলো শেষ', 'কোন পণ্য শেষ', 'restock', 'reorder', 'out of stock', 'stock out', 'to buy', 'do i buy', 'stock shesh', 'shesh hoye', 'স্টক শেষ', 'মজুদ শেষ', 'শেষ হয়ে', 'স্টকে নেই', 'স্টক নেই', 'কী নেই', 'কি নেই', 'run out', 'running out', 'need to buy', 'should i buy', 'should we buy', 'what to buy', 'low stock', 'running low', 'is low', 'kinte hobe', 'kinbo', 'কিনতে হবে', 'কিনব', 'কেনা দরকার', 'শেষ হবে', 'ফুরাবে', 'কী কিনব', 'কি কিনব'],
     stock: ['stock', 'left', 'remaining', 'stok', 'ache', 'achhe', 'মজুদ', 'মজুত', 'স্টক', 'আছে', 'বাকি আছে'],
     due: ['due', 'dues', 'owe', 'owes', 'baki', 'pabo', 'বাকি', 'বকেয়া', 'পাওনা', 'পাব'],
     supplierDue: ['we owe', 'i owe', 'supplier due', 'to suppliers', 'সরবরাহকারীর', 'সাপ্লায়ার', 'দেনা', 'দিতে হবে'],
-    received: ['received', 'collected', 'collection', 'cash in', 'income', 'joma', 'peyechi', 'pelam', 'জমা', 'আদায়', 'পেয়েছি', 'পেলাম'],
-    purchase: ['purchase', 'purchased', 'bought', 'buy', 'kinechi', 'kinlam', 'ক্রয়', 'কিনেছি', 'কেনা হয়েছে', 'কিনলাম'],
-    top: ['best customer', 'top customer', 'biggest customer', 'সেরা গ্রাহক', 'বড় গ্রাহক', 'সবচেয়ে বেশি কে', 'কে বেশি'],
+    received: ['customers pay', 'customer pay', 'customers paid', 'receive', 'received', 'collected', 'collection', 'cash in', 'income', 'joma', 'peyechi', 'pelam', 'জমা', 'আদায়', 'পেয়েছি', 'পেলাম'],
+    purchase: ['purchase', 'purchased', 'bought', 'buy', 'kinechi', 'kinlam', 'ক্রয়', 'কিনেছি', 'কেনা হয়েছে', 'কিনলাম', 'কিনেছে', 'কিনেছেন', 'কিনল', 'কিনলো', 'কিনলেন', 'kineche', 'kinche', 'kinse'],
+    top: ['best customer', 'top customer', 'biggest customer', 'best customers', 'top customers', 'biggest customers', 'সেরা গ্রাহক', 'বড় গ্রাহক', 'সবচেয়ে বেশি কে', 'কে বেশি'],
     topProduct: ['best product', 'top product', 'best selling', 'best seller', 'sells best', 'sell best', 'sells most', 'sells the most', 'sold most', 'most sold', 'which product', 'kon product', 'kon ponno', 'beshi bikri', 'beshi chole', 'সবচেয়ে বেশি বিক্রি', 'বেশি চলে', 'কোন পণ্য'],
     compare: ['compare', 'better than', 'last week', 'trend', 'গত সপ্তাহ', 'তুলনা', 'আগের চেয়ে'],
     forecast: ['next week', 'forecast', 'expect', 'আগামী সপ্তাহ', 'সামনের সপ্তাহ', 'সম্ভাবনা'],
-    check: ['mistake', 'wrong', 'error', 'problem', 'ভুল', 'সমস্যা', 'গরমিল'],
+    check: ['mistake', 'mistakes', 'wrong', 'error', 'errors', 'problem', 'problems', 'unusual', 'check my entries', 'check the entries', 'check entries', 'check everything', 'ভুল', 'সমস্যা', 'গরমিল'],
     delivery: ['delivery', 'deliveries', 'truck', 'ডেলিভারি', 'ট্রাক', 'পৌঁছ'],
     sales: ['sale', 'sales', 'sell', 'sold', 'bikri', 'বিক্রি', 'বিক্রয়', 'বেচা', 'বেচাকেনা']
   };
@@ -534,14 +557,41 @@
       .split(' ').forEach(add);
   })();
 
+  var MONTH_NAMES = [['january', 'jan', 'জানুয়ারি', 'জানুয়ারী'], ['february', 'feb', 'ফেব্রুয়ারি', 'ফেব্রুয়ারী'], ['march', 'মার্চ'], ['april', 'এপ্রিল'], ['may', 'মে'], ['june', 'জুন'], ['july', 'জুলাই'], ['august', 'aug', 'আগস্ট', 'আগষ্ট'],
+    ['september', 'sept', 'sep', 'সেপ্টেম্বর'], ['october', 'oct', 'অক্টোবর'], ['november', 'nov', 'নভেম্বর'], ['december', 'dec', 'ডিসেম্বর']];
+  /** Dates named in a question: "last 15 days", "20 December", "in November", "20/12/2026", "গত ১৫ দিন". [from, to] or null. */
+  function askedDates(s, today) {
+    var m, y = Number(today.slice(0, 4)), day = function (d) { return d && d <= today ? [d, d] : null; };
+    if (has(s, ['day before yesterday', 'গত পরশু', 'গতপরশু'])) return day(C.addDays(today, -2));
+    if ((m = /(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s))) return day(iso(m[1], m[2], m[3]));
+    if ((m = /(?:^|\D)(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4}|\d{2})(?!\d)/.exec(s))) return day(iso(m[3], m[2], m[1]));
+    if ((m = /(?:last|past|goto|গত|শেষ)\s+(\d{1,3})\s*(day|din|দিন|week|soptaho|সপ্তাহ|month|mas|মাস)/.exec(s)) && Number(m[1]) > 0) {
+      var n = Number(m[1]) * (/^(week|soptaho|সপ্তাহ)/.test(m[2]) ? 7 : /^(month|mas|মাস)/.test(m[2]) ? 30 : 1);
+      return [C.addDays(today, -(n - 1)), today];
+    }
+    for (var i = 0; i < 12; i++) for (var k = 0; k < MONTH_NAMES[i].length; k++) {
+      var w = nfc(MONTH_NAMES[i][k]), at = findWord(s, w);
+      if (at < 0) continue;
+      var before = /(\d{1,2})(?:st|nd|rd|th|ই|শে|লা|রা|ঠা)?\s*(?:of\s+)?$/.exec(s.slice(0, at)), after = /^[\u0980-\u09ff]*\s+(\d{4}|\d{1,2})(?!\d)/.exec(s.slice(at + w.length));
+      if ((w === 'may' || w === 'মে') && !before && !after && !/(?:in|of|for|during)\s+$/.test(s.slice(0, at)) && !/^\s+মাস/.test(s.slice(at + w.length))) continue; // "may I", "মেমো"
+      var year = after && after[1].length === 4 ? Number(after[1]) : 0, d = before ? Number(before[1]) : after && after[1].length < 3 ? Number(after[1]) : 0;
+      var first = function (yy) { return yy + '-' + (i < 9 ? '0' : '') + (i + 1) + '-01'; };
+      if (d) return day(iso(year || (iso(y, i + 1, d) <= today ? y : y - 1), i + 1, d));
+      var yy = year || (first(y) <= today ? y : y - 1), end = monthEnd(yy, i + 1);
+      return first(yy) <= today ? [first(yy), end > today ? today : end] : null;
+    }
+    return null;
+  }
+
   /**
    * Understands a common shop question: { topic, range, productId, customerId, supplierId } or null.
    * "আজ কত বিক্রি হলো?" -> sales, today.   "How much does Karim owe?" -> due of that customer.
    */
-  function understand(question, data) {
+  function understand(question, data, today) {
     var s = plain(question);
     if (!s.trim()) return null;
-    var range = has(s, ['yesterday', 'গতকাল', 'গতকালকে', 'gotokal']) ? 'yesterday'
+    var dates = today ? askedDates(s, today) : null;
+    var range = dates ? 'dates' : has(s, ['yesterday', 'গতকাল', 'গতকালকে', 'gotokal']) ? 'yesterday'
       : has(s, ['last month', 'goto mase', 'goto mash', 'গত মাসে', 'গত মাস', 'গতমাসে']) ? 'lastmonth'
         : has(s, ['this month', 'month', 'mase', 'mashe', 'এই মাসে', 'এ মাসে', 'এই মাস', 'মাসে']) ? 'month'
           : has(s, ['this week', 'last 7 days', '7 days', 'week', 'এই সপ্তাহে', 'সপ্তাহে', '7 দিনে', '7 দিন']) ? '7'
@@ -550,15 +600,17 @@
                 : has(s, ['today', 'ajke', 'aj', 'আজ', 'আজকে', 'আজকের']) ? 'today' : '';
     var prod = findProducts(s, data.products)[0], cust = findParty(s, data.customers), sup = cust ? null : findParty(s, data.suppliers);
     var topic = '';
-    ['check', 'profit', 'restock', 'forecast', 'top', 'topProduct', 'supplierDue', 'compare', 'delivery', 'due', 'received', 'purchase', 'sales', 'stock'].some(function (k) { if (has(s, ASK[k])) { topic = k; return true; } return false; });
+    ['check', 'advice', 'stockValue', 'cash', 'count', 'profit', 'restock', 'forecast', 'top', 'topProduct', 'price', 'supplierDue', 'compare', 'delivery', 'due', 'received', 'purchase', 'sales', 'stock'].some(function (k) { if (has(s, ASK[k])) { topic = k; return true; } return false; });
     if (topic === 'due' && prod && !cust && !sup && has(s, ['আছে', 'stock', 'left'])) topic = 'stock'; // "কত বস্তা সিমেন্ট বাকি আছে"
+    if (topic === 'cash' && (cust || sup)) topic = cust ? 'due' : 'supplierDue'; // "balance of Karim"
     if (topic === 'due' && sup) topic = 'supplierDue';
     if (topic === 'purchase' && cust) topic = 'sales'; // "how much has Karim bought?"
+    if (cust && (!topic || topic === 'due') && has(s, ['pay', 'paid', 'pays', 'diyeche', 'dise', 'দিয়েছে', 'দিয়েছেন', 'পরিশোধ'])) topic = 'received'; // "how much did Karim pay?"
     if (!topic && cust) topic = 'due';
     if (!topic && sup) topic = 'supplierDue';
     if (!topic && prod) topic = 'stock';
     if (!topic) return null;
-    return { topic: topic, range: range || (['sales', 'profit', 'received', 'purchase'].indexOf(topic) >= 0 ? 'today' : topic === 'top' || topic === 'topProduct' ? '30' : ''), productId: prod ? prod.productId : null, customerId: cust ? cust.party.id : null, supplierId: sup ? sup.party.id : null };
+    return { topic: topic, dates: dates, range: range || (['sales', 'received', 'purchase', 'profit'].indexOf(topic) >= 0 && (cust || sup || prod) ? 'all' : topic === 'profit' ? 'month' : ['sales', 'received', 'purchase'].indexOf(topic) >= 0 ? 'today' : topic === 'top' || topic === 'topProduct' ? '30' : ''), productId: prod ? prod.productId : null, customerId: cust ? cust.party.id : null, supplierId: sup ? sup.party.id : null };
   }
 
   var PAID = nfc('(?:paid|pay|gave|given|deposit|advance|received|joma|dilo|dise|diyeche|জমা|দিয়েছেন|দিয়েছে|দিলেন|দিলাম|দিল|পেলাম|পেয়েছি|পরিশোধ|নগদ|ক্যাশ|cash|bkash|nagad|rocket|upay|বিকাশে|বিকাশ|রকেট|উপায়)');
@@ -639,7 +691,7 @@
   var lastList = null; // the dashboard asks again on every visit: the same data gives the same answer at once
   function todayList(data, today) {
     if (data.frozen && lastList && lastList.data === data && lastList.today === today) return lastList.list;
-    var plan = restockPlan(data, today).filter(function (x) { return x.urgency === 'now' || x.urgency === 'soon'; });
+    var plan = restockPlan(data, today).filter(function (x) { return x.need; });
     var rem = reminderList(data, today).filter(function (x) { return x.ready; });
     var del = deliveries(data).filter(function (x) { return x.status !== 'done' && x.date <= today; });
     var closed = active(data.settings).some(function (r) { return r.id === closingId(today); });
@@ -648,10 +700,141 @@
     return list;
   }
 
+  /* ---------- advice for the shop (made on the device: free, offline, only the shop's own figures) ---------- */
+
+  var lastAdvice = null;
+  /** { sales, bills, profit, trend, items: [{ type, ...figures }] }, the most important first. The words are added by the page. */
+  function shopAdvice(data, today) {
+    if (data.frozen && lastAdvice && lastAdvice.data === data && lastAdvice.today === today) return lastAdvice.advice;
+    var from = C.addDays(today, -29), plan = restockPlan(data, today), rep = profitReport(data, from, today), st = C.dashboardStats(data, today), tr = trend(data, today);
+    var cm = costMap(data), pm = byId(active(data.products)), items = [];
+    var add = function (weight, type, x) { x.type = type; x.weight = weight; items.push(x); };
+    var cost = function (list) { return fromU(list.reduce(function (a, r) { return a + toU(r.cost); }, 0)); };
+
+    var out = plan.filter(function (r) { return r.isOut; }), low = plan.filter(function (r) { return r.need && !r.isOut; });
+    if (out.length) add(out.some(function (r) { return r.perDay > 0; }) ? 100 : 80, 'out', { list: out, cost: cost(out) });
+    if (low.length) add(90, 'low', { list: low, cost: cost(low) });
+
+    var dues = reminderList(data, today), ready = dues.filter(function (x) { return x.ready; });
+    var top = (ready.length ? ready : dues).slice().sort(function (a, b) { return b.due - a.due; })[0];
+    if (top) add(ready.length ? 85 : 45, 'due', { customer: top.customer, due: top.due, days: top.oldestDays, total: st.customerDue });
+    var over = dues.filter(function (x) { return Number(x.customer.creditLimit) > 0 && x.due > Number(x.customer.creditLimit); }).sort(function (a, b) { return b.due - a.due; })[0];
+    if (over) add(75, 'limit', { customer: over.customer, due: over.due, limit: Number(over.customer.creditLimit) });
+
+    // prices: what was really taken for one unit, or the price in the product list when nothing was sold
+    var sold = byProduct(rep), loss = null, thin = null;
+    Object.keys(pm).forEach(function (id) {
+      var x = sold[id], c = unitCost(cm, id), rate = x && x.qty > 0 ? C.round2(x.sales / x.qty) : Number(pm[id].sellRate) || 0;
+      if (c == null || !(c > 0) || !(rate > 0)) return;
+      if (rate < c && (!loss || c - rate > loss.cost - loss.rate)) loss = { productId: id, rate: rate, cost: c };
+      else if (x && rate >= c && x.margin < 3 && (!thin || x.margin < thin.margin)) thin = { productId: id, margin: x.margin, profit: x.profit, sales: x.sales };
+    });
+    if (loss) add(88, 'loss', loss);
+    if (thin) add(50, 'thin', thin);
+    if (rep.noCost.length) add(60, 'cost', { ids: rep.noCost.filter(function (id) { return pm[id]; }) });
+
+    // regular customers who stopped coming
+    var quiet = active(data.customers).map(function (c) {
+      var docs = C.docsOf(data, 'customer', c.id), last = docs.reduce(function (a, s) { return s.date > a ? s.date : a; }, '');
+      return { customer: c, bills: docs.length, last: last, days: last ? C.daysBetween(last, today) : 0 };
+    }).filter(function (x) { return x.bills >= 2 && x.days > 30 && x.days <= 365; }).sort(function (a, b) { return b.bills - a.bills || a.days - b.days; });
+    if (tr.change != null && tr.change <= -20) add(70, 'down', { change: -tr.change, last7: tr.last7, prev7: tr.prev7, quiet: quiet.slice(0, 3) });
+    else if (quiet.length) add(55, 'quiet', quiet[0]);
+
+    var owe = active(data.suppliers).map(function (s) { return { supplier: s, due: C.supplierSummary(s, data).due }; }).filter(function (x) { return x.due > 0; }).sort(function (a, b) { return b.due - a.due; })[0];
+    if (owe) add(65, st.cashBalance >= owe.due ? 'pay' : 'paylow', { supplier: owe.supplier, due: owe.due, cash: st.cashBalance });
+
+    var bought = {};
+    active(data.purchases).forEach(function (p) { (p.items || []).forEach(function (it) { if (!bought[it.productId] || p.date > bought[it.productId]) bought[it.productId] = p.date; }); });
+    var slow = plan.filter(function (r) { return r.urgency === 'idle' && (!bought[r.productId] || bought[r.productId] < from); })
+      .map(function (r) { return { productId: r.productId, value: C.productStock(pm[r.productId], data).value }; }).filter(function (x) { return x.value > 0; }).sort(function (a, b) { return b.value - a.value; })[0];
+    if (slow) add(40, 'slow', slow);
+
+    var odd = checkEntries(data, today).length, wait = deliveries(data).filter(function (x) { return x.status !== 'done' && x.date <= today; });
+    if (odd) add(78, 'check', { count: odd });
+    if (wait.length) add(82, 'deliver', { count: wait.length, customer: wait[0].customer, date: wait[0].date });
+    if (!active(data.sales).length) add(95, 'start', {});
+    var best = rep.byProduct[0];
+    if (best && best.sales > 0 && pm[best.productId]) add(20, 'best', { productId: best.productId, sales: best.sales, share: pct(best.sales, rep.sales) });
+
+    items.sort(function (a, b) { return b.weight - a.weight; });
+    var advice = { sales: rep.billed, bills: rep.count, profit: rep.profit, trend: tr, items: items.slice(0, 6) };
+    if (data.frozen) lastAdvice = { data: data, today: today, advice: advice };
+    return advice;
+  }
+  function byProduct(rep) { var m = {}; rep.byProduct.forEach(function (x) { m[x.productId] = x; }); return m; }
+
+  /* ---------- a supplier's bill, read from its text (copied from the photo, or typed) ---------- */
+
+  /**
+   * One product per line, in any order: "1  Cement  50 bag  520  26,000". A line is sure when quantity x rate gives its amount.
+   * Text copied from a photo sometimes comes column by column; that is read too.
+   */
+  function parseBill(text, data) {
+    var lines = String(text || '').split(/\r?\n/).map(plain).filter(function (l) { return l.trim(); });
+    var near = function (a, b) { return Math.abs(a - b) <= Math.max(1, b * 0.002); };
+    var numbers = function (l) {
+      var list = [], re = /\d+(?:\.\d+)?/g, m;
+      while ((m = re.exec(l))) {
+        var next = l.slice(m.index + m[0].length);
+        if (m[0].replace(/\..*/, '').length >= 9 || /^\s*(?:mm|মিমি|মি\.মি|grade|%)/.test(next)) continue; // phone numbers and sizes
+        list.push({ v: Number(m[0]), qty: UNIT_AFTER.test(next) });
+      }
+      return list;
+    };
+    var three = function (n) { // quantity x rate = amount
+      for (var pass = 0; pass < 2; pass++) for (var k = n.length - 1; k > 1; k--) for (var j = k - 1; j > 0; j--) for (var i = j - 1; i >= 0; i--) {
+        if (!pass && (n[i].v <= 1 || n[j].v <= 1)) continue;
+        if (n[i].v > 0 && n[j].v > 0 && near(n[i].v * n[j].v, n[k].v)) return [n[i], n[j]];
+      }
+      return null;
+    };
+    var buy = function (id) { var p = (data.products || []).filter(function (x) { return x.id === id; })[0], c = p ? unitCost(costMap(data), id) : null; return c || (p && Number(p.buyRate)) || 0; };
+    var off = function (rate, usual) { return usual > 0 && rate > 0 ? Math.abs(Math.log(rate / usual)) : 9; };
+    var out = { supplier: '', date: '', items: [], total: null, paid: null, readers: [] }, bare = [], loose = [];
+    var sup = findParty(' ' + lines.slice(0, 8).join(' ') + ' ', data.suppliers);
+    if (sup) out.supplier = sup.party.name;
+
+    lines.forEach(function (l) {
+      var d = /(?:^|\D)(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{4}|\d{2})(?!\d)/.exec(l), hit = findProducts(l, data.products)[0];
+      if (d && !hit) { if (!out.date) out.date = iso(d[3], d[2], d[1]); return; }
+      var n = numbers(l), last = n.length ? n[n.length - 1].v : null;
+      // the shop's name and what it deals in ("Rahman Cement Traders", "Rod, cement and bricks seller") are not goods on the bill
+      if (hit && n.length < 2 && ((sup && findParty(' ' + l + ' ', [sup.party])) || findProducts(l, data.products).length > 1 || has(l, ['traders', 'trader', 'enterprise', 'store', 'stores', 'hardware', 'agency', 'dealer', 'seller', 'ট্রেডার্স', 'ট্রেডিং', 'এন্টারপ্রাইজ', 'স্টোর', 'হার্ডওয়্যার', 'এজেন্সি', 'ডিলার', 'বিক্রেতা']))) return;
+      if (!hit && has(l, ['total', 'মোট', 'সর্বমোট', 'টোটাল'])) { if (last != null) out.total = last; return; }
+      if (!hit && has(l, ['paid', 'advance', 'joma', 'জমা', 'পরিশোধ'])) { if (last != null) out.paid = last; return; }
+      if (!hit && has(l, ['due', 'balance', 'বাকি', 'phone', 'mobile', 'মোবাইল', 'bill no', 'invoice', 'memo'])) return;
+      var t3 = three(n), usual = hit ? buy(hit.productId) : 0, qty = null, rate = null;
+      if (!hit && !t3) { if (n.length && !/[a-z\u0980-\u09ff]{3}/.test(l)) loose = loose.concat(n); return; }
+      if (t3) {
+        var swap = t3[1].qty || (!t3[0].qty && off(t3[0].v, usual) < off(t3[1].v, usual)); // the price is the one near the usual price
+        qty = t3[swap ? 1 : 0].v; rate = t3[swap ? 0 : 1].v;
+      } else {
+        if (n.length > 2 && !n[0].qty && n[0].v <= 50 && /^\s*\d/.test(l)) n = n.slice(1); // the line number
+        var q = n.filter(function (x) { return x.qty; })[0] || n[0], r = n.filter(function (x) { return x !== q; })[0];
+        qty = q ? q.v : null; rate = r ? r.v : null;
+        if (rate && qty && off(rate / qty, usual) < off(rate, usual) && off(rate / qty, usual) < 0.4) rate = C.round2(rate / qty); // only the amount was written
+      }
+      var item = { productId: hit ? hit.productId : '', name: l.replace(/[\d.\/\-=x×*@৳]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80), qty: qty, rate: rate, sure: !!(hit && t3), other: null };
+      if (hit && !n.length) bare.push(item);
+      out.items.push(item);
+    });
+    if (bare.length && loose.length >= bare.length * 2) { // column by column: all quantities, then all rates, then all amounts
+      var c = bare.length, at = -1;
+      for (var o = 0; at < 0 && o + 3 * c <= loose.length; o++) if (bare.every(function (x, i) { return loose[o + i].v > 0 && near(loose[o + i].v * loose[o + c + i].v, loose[o + 2 * c + i].v); })) at = o;
+      if (at >= 0) bare.forEach(function (x, i) { x.qty = loose[at + i].v; x.rate = loose[at + c + i].v; x.sure = true; });
+    }
+    out.linesTotal = fromU(out.items.reduce(function (s, x) { return s + C.lineUnits(x.qty || 0, x.rate || 0); }, 0));
+    out.totalMatches = out.total != null && Math.abs(out.total - out.linesTotal) < 1;
+    out.readable = out.items.length > 0;
+    return out;
+  }
+
   /**
    * The facts the online AI may see: totals, products and customer names with what they owe.
    * Never phone numbers, addresses, notes, transaction IDs or accounts.
    */
+  var STATUS = { out: 'OUT OF STOCK - must be bought', now: 'very low - buy now', soon: 'buy soon', ok: 'enough', idle: 'in stock, no sale in 30 days' };
   function factSheet(data, today, names) {
     names = names || { product: function (p) { return p.name_en || p.name_bn; } };
     var pm = byId(data.products), cm = byId(data.customers), sm = byId(data.suppliers);
@@ -669,7 +852,7 @@
       daily_sales_last_14_days: C.dailySeries(data, today, 14).map(function (d) { return { date: d.date, sales: d.sales }; }),
       products: restockPlan(data, today).map(function (r) {
         var s = p30.byProduct.filter(function (x) { return x.productId === r.productId; })[0];
-        return { name: pn(r.productId), unit: r.unit, stock: r.current, sold_per_day: r.perDay, days_left: r.daysLeft, status: r.urgency, suggested_purchase: r.qty, last_buy_rate: r.rate, sell_rate: (pm[r.productId] || {}).sellRate || 0, sold_last_30_days: s ? s.qty : 0, profit_last_30_days: s ? s.profit : 0 };
+        return { name: pn(r.productId), unit: r.unit, stock: r.current, sold_per_day: r.perDay, days_left: r.daysLeft, status: STATUS[r.urgency], suggested_purchase: r.qty, last_buy_rate: r.rate, sell_rate: (pm[r.productId] || {}).sellRate || 0, sold_last_30_days: s ? s.qty : 0, profit_last_30_days: s ? s.profit : 0 };
       }),
       customer_dues_total: st.customerDue, customers_with_due: st.dueCustomers,
       customers_owing: reminderList(data, today).sort(function (a, b) { return b.due - a.due; }).slice(0, 40).map(function (x) { return { name: x.customer.name, due: x.due, oldest_bill_days: x.oldestDays, reminded_on: x.remindedOn || null }; }),
@@ -685,7 +868,7 @@
   return {
     METHODS: METHODS, WALLETS: WALLETS, DELIVERY: DELIVERY,
     split: split, rangeDates: rangeDates, dataSpan: dataSpan, costMap: costMap, unitCost: unitCost, profitReport: profitReport, profitSeries: profitSeries, trend: trend,
-    moneyByMethod: moneyByMethod, closingId: closingId, cashClosing: cashClosing, restockPlan: restockPlan,
+    moneyByMethod: moneyByMethod, closingId: closingId, cashClosing: cashClosing, restockPlan: restockPlan, shopAdvice: shopAdvice, onlyParty: onlyParty, boughtOf: boughtOf, parseBill: parseBill,
     waNumber: waNumber, reminderList: reminderList, creditCheck: creditCheck, usualItems: usualItems, deliveries: deliveries,
     cleanTrx: cleanTrx, trxUsedBy: trxUsedBy, checkEntries: checkEntries, parsePaymentSms: parsePaymentSms, partyByPhone: partyByPhone,
     findParty: findParty, findProducts: findProducts, understand: understand, parseEntry: parseEntry, todayList: todayList, factSheet: factSheet, plain: plain

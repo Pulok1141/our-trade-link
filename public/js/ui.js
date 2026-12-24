@@ -34,8 +34,11 @@
     if (s == null) s = L.en[key];
     if (s == null) s = key;
     if (vars) s = s.replace(/\{(\w+)\}/g, function (m, k) { return vars[k] != null ? vars[k] : m; });
-    return s;
+    return vars && prefs.lang === 'en' ? s.replace(ONE, oneOnly) : s;
   }
+  // "1 bills" -> "1 bill", "1 customers have" -> "1 customer has"
+  var ONE = /(^|[^\d.,])1 (customer|supplier|bill|sale|purchase|record|invoice|day|time|product|entrie)s( have| owe| look)?\b/g;
+  function oneOnly(m, before, word, verb) { return before + '1 ' + (word === 'entrie' ? 'entry' : word) + (verb ? (verb === ' have' ? ' has' : verb + 's') : ''); }
 
   /** HTML-escaped translation (use inside templates). */
   function T(key, vars) { return esc(t(key, vars)); }

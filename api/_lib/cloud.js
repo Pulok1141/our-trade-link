@@ -52,6 +52,7 @@ const MANY_DELETES = 25;                    // deletes in one upload that also g
 const MAX_HISTORY = 3000;                   // edits and deletes remembered per shop
 const FREE_BYTES = 256 * 1024 * 1024;       // size of the free online database (Upstash free plan)
 const AI_PER_MINUTE = 8, AI_PER_SHOP_DAY = 80, AI_PER_DAY = 600;
+const FREE_PER_SHOP_DAY = 40, FREE_PER_DAY = 95; // the free online AI answers 100 questions a day for the whole website
 
 class CloudError extends Error {
   constructor(code, status, extra) { super(code); this.code = code; this.status = status || 400; Object.assign(this, extra || {}); }
@@ -745,18 +746,23 @@ function createCloud(opts) {
 
   /* ---------------- AI helpers ---------------- */
 
+  /** The owner said yes to one company; another company needs a new yes. */
+  function aiAllowed(info) { return !!(info && info.ai && info.ai.on && (info.ai.via || 'gateway') === ai.provider); }
+  function aiLimits() { return ai && ai.provider === 'groq' ? { shop: FREE_PER_SHOP_DAY, all: FREE_PER_DAY } : { shop: AI_PER_SHOP_DAY, all: AI_PER_DAY }; }
+
   async function aiStatus(a, meta) {
     const day = isoDay(now());
     const [infoRaw, used] = await r.cmd('MGET', K.info(a.shopId), K.rate('ais' + day, a.shopId));
     const info = parse(infoRaw) || {};
-    return { ready: !!(ai && meta.aiKey), on: !!(info.ai && info.ai.on), used: Number(used || 0), limit: AI_PER_SHOP_DAY, models: ai ? ai.models : {} };
+    const ready = !!(ai && meta.aiKey);
+    return { ready, on: ready && aiAllowed(info), provider: ai ? ai.provider : '', used: Number(used || 0), limit: aiLimits().shop, models: ai ? ai.models : {} };
   }
 
   async function aiSwitch(a, body, meta) {
     requireOwner(a);
     const info = await shopInfo(a.shopId);
     if (!info) throw new CloudError('err_not_found', 404);
-    info.ai = { on: !!(body && body.on), by: a.user.id, at: now() };
+    info.ai = { on: !!(body && body.on), via: ai ? ai.provider : '', by: a.user.id, at: now() };
     await r.cmd('SET', K.info(a.shopId), JSON.stringify(info));
     return aiStatus(a, meta);
   }
@@ -767,14 +773,14 @@ function createCloud(opts) {
   async function aiJob(a, job, body, meta) {
     if (!ai || !meta.aiKey) throw new CloudError('err_ai_setup', 503);
     const info = await shopInfo(a.shopId);
-    if (!info || !info.ai || !info.ai.on) throw new CloudError('err_ai_off', 403);
+    if (!aiAllowed(info)) throw new CloudError('err_ai_off', 403);
     body = body || {};
     if (JSON.stringify(body.facts || {}).length > 80000) throw new CloudError('too_large', 413);
     const day = isoDay(now());
     try {
       await rateLimit('aiu', a.user.id, AI_PER_MINUTE, 60);
-      await rateLimit('ais' + day, a.shopId, AI_PER_SHOP_DAY, 2 * 86400);
-      await rateLimit('aig' + day, 'all', AI_PER_DAY, 2 * 86400);
+      await rateLimit('ais' + day, a.shopId, aiLimits().shop, 2 * 86400);
+      await rateLimit('aig' + day, 'all', aiLimits().all, 2 * 86400);
     } catch (e) { throw e.code === 'err_rate_limited' ? new CloudError('err_ai_limit', 429, { retryAfter: 60 }) : e; }
     const lang = body.lang === 'bn' ? 'bn' : 'en';
     const products = cap(body.products, 200, (p) => ({ id: text(p && p.id, 100), name: text(p && p.name, 80), bangla: text(p && p.bangla, 80), unit: text(p && p.unit, 20) }));
