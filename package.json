@@ -1,6 +1,6 @@
 {
   "name": "our-trade-link",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Our Trade Link — offline-first cement & building materials shop manager (online + offline, English / Bangla)",
   "author": "Mahmudul Hasan Pulok <mahmudulhasanpulok33@gmail.com>",
   "main": "server.js",

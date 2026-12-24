@@ -78,7 +78,7 @@ test('forgot password: nothing is given away and wrong use is refused', async ()
   assert.deepEqual(known, unknown, 'the same answer for an unknown Gmail');
   assert.equal(a.mails.length, 1, 'but no mail to strangers');
   assert.equal((await a.call('POST', 'auth/recover', { identifier: 'nobody@gmail.com', code: '123456', password: 'brand-new-1' })).json.error, 'err_code');
-  assert.equal((await a.call('POST', 'auth/forgot', { identifier: '01712345678' })).json.error, 'err_forgot_gmail');
+  assert.equal((await a.call('POST', 'auth/forgot', { identifier: 'not an address' })).json.error, 'err_forgot_gmail');
   assert.equal((await a.call('POST', 'auth/recover', { identifier: owner.identifier, code: a.mails[0].code, password: '123' })).json.error, 'err_password_short');
   const stored = JSON.stringify(a.mem.keys().filter((k) => /code/.test(k)));
   assert.ok(!stored.includes(a.mails[0].code), 'the code itself is not stored');
@@ -91,6 +91,71 @@ test('forgot password: nothing is given away and wrong use is refused', async ()
   assert.equal((await a.call('POST', 'auth/forgot', { identifier: owner.identifier })).status, 200, 'after a failed mail it can be tried at once');
   const off = start({ mail: null });
   assert.equal((await off.call('POST', 'auth/forgot', { identifier: owner.identifier })).json.error, 'err_mail_off');
+});
+
+test('forgot password: every kind of account gets its code by Gmail, also one with a mobile number', async () => {
+  const a = start(), PHONE = '01712345678';
+  // new shop with a mobile number and a Gmail for codes
+  const s = (await a.call('POST', 'auth/signup', { name: 'Mobile Owner', identifier: '+880 1712-345678', password: 'secret123', recovery: ' Mobile.Owner@Gmail.com ' })).json;
+  assert.equal(s.user.identifier, PHONE);
+  assert.equal(s.user.recovery, 'mobile.owner@gmail.com');
+  const f = await a.call('POST', 'auth/forgot', { identifier: PHONE });
+  assert.equal(a.mails[0].to, 'mobile.owner@gmail.com');
+  assert.equal(a.mails[0].account, '•••••••5678', 'the mail says which account, without the whole number');
+  assert.deepEqual(f, await a.call('POST', 'auth/forgot', { identifier: '01812345678' }), 'an unknown number gets the same answer');
+  assert.ok(!JSON.stringify(f.json).includes('gmail'), 'the Gmail is not given away');
+  const r = await a.call('POST', 'auth/recover', { identifier: PHONE, code: a.mails[0].code, password: 'brand-new-1' });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.shop.id, s.shop.id);
+  assert.equal(a.notices[0].to, 'mobile.owner@gmail.com');
+  assert.equal((await a.call('GET', 'auth/me', null, s.token)).status, 401, 'other devices are signed out');
+  const boss = r.json.token;
+
+  // staff: one with a Gmail, one with a mobile number and no Gmail yet
+  await a.call('POST', 'accounts/add', { name: 'Gmail Staff', identifier: 'staff@gmail.com', password: 'staff-pass' }, boss);
+  await a.call('POST', 'accounts/add', { name: 'Mobile Staff', identifier: '01912345678', password: 'staff-pass' }, boss);
+  await a.call('POST', 'auth/forgot', { identifier: 'staff@gmail.com' });
+  assert.equal(a.mails[1].to, 'staff@gmail.com');
+  assert.deepEqual((await a.call('POST', 'auth/forgot', { identifier: '01912345678' })).json, { ok: true, minutes: 10, wait: 60 });
+  assert.equal(a.mails.length, 2, 'no Gmail, no mail');
+  const m = (await a.call('POST', 'auth/login', { identifier: '01912345678', password: 'staff-pass' })).json;
+  assert.equal(m.user.hasGmail, false);
+  const set = (body, token) => a.call('POST', 'auth/recovery', body, token);
+  assert.equal((await set({ gmail: 'mobile.staff@gmail.com', password: 'wrong-pass' }, m.token)).json.error, 'err_current_password', 'only with the password');
+  assert.equal((await set({ gmail: '01912345678', password: 'staff-pass' }, m.token)).json.error, 'err_recovery_gmail');
+  assert.equal((await set({ gmail: 'mobile.staff@gmail.com', password: 'staff-pass' })).status, 401, 'only when signed in');
+  assert.equal((await set({ gmail: 'mobile.staff@gmail.com', password: 'staff-pass' }, m.token)).json.user.recovery, 'mobile.staff@gmail.com');
+  assert.equal((await a.call('GET', 'auth/me', null, m.token)).json.user.recovery, 'mobile.staff@gmail.com');
+
+  // others in the shop see that there is a Gmail, not which one
+  const seen = (await a.call('GET', 'accounts', null, boss)).json.users;
+  assert.deepEqual(seen.map((u) => [u.name, u.hasGmail, u.recovery]), [['Mobile Owner', true, 'mobile.owner@gmail.com'], ['Gmail Staff', true, undefined], ['Mobile Staff', true, undefined]]);
+
+  // a new Gmail makes a code sent to the earlier one useless
+  a.clock.t += 61000;
+  await a.call('POST', 'auth/forgot', { identifier: '01912345678' });
+  assert.equal(a.mails[2].to, 'mobile.staff@gmail.com');
+  await set({ gmail: 'new.staff@gmail.com', password: 'staff-pass' }, m.token);
+  assert.equal((await a.call('POST', 'auth/recover', { identifier: '01912345678', code: a.mails[2].code, password: 'brand-new-2' })).json.error, 'err_code');
+  // a Gmail account already gets its codes itself
+  const g = (await a.call('POST', 'auth/login', { identifier: 'staff@gmail.com', password: 'staff-pass' })).json;
+  assert.equal((await set({ gmail: 'x@gmail.com', password: 'staff-pass' }, g.token)).json.error, 'err_recovery_gmail');
+});
+
+test('forgot password: one Gmail is not flooded through many mobile accounts, and accounts made before still work', async () => {
+  const a = start();
+  for (let i = 0; i < 10; i++) {
+    await a.call('POST', 'auth/signup', { name: 'Shop ' + i, identifier: '0171234560' + i, password: 'secret123', recovery: 'same@gmail.com' }, null, '10.1.0.' + i);
+    assert.equal((await a.call('POST', 'auth/forgot', { identifier: '0171234560' + i }, null, '10.1.0.' + i)).status, 200);
+  }
+  assert.equal(a.mails.length, 8);
+  const old = await a.call('POST', 'auth/signup', { name: 'Old App', identifier: '01812345678', password: 'secret123' }, null, '10.2.0.1');
+  assert.equal(old.status, 200, 'an app version from before, without the new box, can still sign up');
+  assert.equal(old.json.user.hasGmail, false);
+  assert.equal((await a.call('POST', 'auth/signup', { name: 'Bad Gmail', identifier: '01812345679', password: 'secret123', recovery: 'nonsense' }, null, '10.2.0.2')).json.error, 'err_recovery_gmail');
+  const refused = start({ mail: { sendCode: async () => { throw Object.assign(new Error('mail step 2 answered 535'), { signIn: true }); }, sendChanged: async () => {} } });
+  await refused.call('POST', 'auth/signup', owner);
+  assert.equal((await refused.call('POST', 'auth/forgot', { identifier: owner.identifier })).json.error, 'err_mail_login', 'a wrong app password is told apart from a short failure');
 });
 
 test('erasing everything: only the owner, only with the account password, and a copy is kept first', async () => {
@@ -214,7 +279,7 @@ test('mail sender: speaks to the mail server correctly and never lets anything e
     assert.match(got[5], /^From: "Our Trade Link" <shop@gmail\.com>\r\nTo: <owner@gmail\.com>\r\n/);
     await assert.rejects(m.sendCode({ to: 'a@gmail.com\r\nBcc: x@y.com', name: 'x', code: '1', minutes: 10 }), /bad address/);
     refuse = 'AUTH'; got = [];
-    await assert.rejects(m.sendCode({ to: 'owner@gmail.com', name: 'x', code: '111111', minutes: 10 }), (e) => /answered 535/.test(e.message) && !/abcd/.test(e.message));
+    await assert.rejects(m.sendCode({ to: 'owner@gmail.com', name: 'x', code: '111111', minutes: 10 }), (e) => /answered 535/.test(e.message) && e.signIn === true && !/abcd/.test(e.message));
     assert.ok(!got.includes('DATA'), 'nothing is sent when the sign-in is refused');
   } finally { server.close(); }
 });

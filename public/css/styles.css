@@ -893,6 +893,10 @@ body.auth-mode .app, body.auth-mode #drawer-backdrop { display: none; }
 .me-head > div { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0; }
 .me-head h2 { font-size: 21px; font-weight: 800; }
 .me-id { display: flex; gap: 8px; align-items: center; color: var(--text-2); font-size: 14px; word-break: break-all; }
+.recovery-line { margin: -4px 0 16px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 11px; background: var(--surface-2); }
+.recovery-line span { flex: 1; min-width: 0; overflow-wrap: anywhere; word-break: normal; } .recovery-line small { display: block; font-size: 12px; color: var(--text-3); font-weight: 600; } .recovery-line .btn { flex: none; }
+.recovery-note > div { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
+.no-gmail { color: var(--amber-text) !important; font-weight: 600; }
 .me-id .ic { width: 16px; height: 16px; color: var(--text-3); flex: none; }
 .avatar.lg { width: 60px; height: 60px; font-size: 20px; border-radius: 16px; background: linear-gradient(180deg, #ff3a4c, #c0101f); color: #fff; }
 .me-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 0; }

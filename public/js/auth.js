@@ -214,6 +214,8 @@
 
   /* ---------------- validation shared by forms ---------------- */
 
+  function isGmail(v) { var id = C.normalizeIdentifier(v); return !!id && id.type === 'email'; }
+
   function validate(form, isSignup) {
     var id = C.normalizeIdentifier(form.identifier);
     if (!id) return 'err_identifier';
@@ -222,6 +224,7 @@
     if (pw.length < 6) return 'err_password_short';
     if (pw.length > 128) return 'err_password_long';
     if (isSignup && form.confirm != null && form.confirm !== pw) return 'err_password_match';
+    if (isSignup && form.recovery != null && id.type === 'phone' && !isGmail(form.recovery)) return 'err_recovery_gmail'; // asked for on the online sign-up form
     return null;
   }
 
@@ -264,7 +267,7 @@
         return s;
       });
     }
-    return api('api/auth/signup', { method: 'POST', body: { name: form.name, identifier: form.identifier, password: form.password } }).then(function (j) {
+    return api('api/auth/signup', { method: 'POST', body: { name: form.name, identifier: form.identifier, password: form.password, recovery: id.type === 'phone' && form.recovery || undefined } }).then(function (j) {
       memPassword = form.password;
       var s = serverSession(j);
       setSession(s);
@@ -501,10 +504,20 @@
     });
   }
 
+  /** Online account with a mobile number: the Gmail that gets the codes if the password is forgotten. */
+  function setRecovery(gmail, password) {
+    if (!isGmail(gmail)) return Promise.reject(error('err_recovery_gmail'));
+    return online('auth/recovery', { method: 'POST', body: { gmail: gmail, password: String(password || '') } }).then(function (j) {
+      var s = session();
+      if (s && s.user.id === j.user.id) { s.user = j.user; setSession(s); }
+      return j.user;
+    });
+  }
+
   /** "Forgot password", step 1: a 6-digit code goes to the account's Gmail (online accounts only). */
   function forgot(identifier) {
     var id = C.normalizeIdentifier(identifier);
-    if (!id || id.type !== 'email') return Promise.reject(error('err_forgot_gmail'));
+    if (!id) return Promise.reject(error('err_forgot_gmail'));
     return api('api/auth/forgot', { method: 'POST', body: { identifier: id.value }, timeout: 40000 });
   }
   /** Step 2: the code and a new password. This device is then signed in, all others are signed out. */
@@ -522,6 +535,7 @@
   root.OTLAuth = {
     verifyPassword: verifyPassword,
     forgot: forgot,
+    setRecovery: setRecovery,
     recover: recover,
     session: session,
     serverStatus: serverStatus,

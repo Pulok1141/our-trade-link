@@ -2322,7 +2322,7 @@
     function keep() {
       var f = root.querySelector('[data-auth-form]');
       if (!f) return;
-      ['name', 'identifier'].forEach(function (k) { if (f[k]) st.values[k] = f[k].value; });
+      ['name', 'identifier', 'recovery'].forEach(function (k) { if (f[k]) st.values[k] = f[k].value; });
     }
 
     function statusHtml(srv) {
@@ -2369,6 +2369,8 @@
         field(st.idType === 'email' ? 'gmail_address' : 'mobile_number', st.idType === 'email'
           ? '<input class="input" name="identifier" type="email" inputmode="email" autocomplete="username" placeholder="yourname@gmail.com" required value="' + esc(idVal) + '">'
           : '<input class="input" name="identifier" type="tel" inputmode="tel" autocomplete="username" placeholder="01XXXXXXXXX" required value="' + esc(idVal) + '">', true) +
+        // online account with a mobile number: a Gmail too, so a forgotten password can always be replaced
+        (isSignup && st.idType === 'phone' && A.isCloud() ? field('recovery_gmail', '<input class="input" name="recovery" type="email" inputmode="email" autocomplete="email" placeholder="yourname@gmail.com" required value="' + esc(st.values.recovery || '') + '">', true, '', T('recovery_hint')) : '') +
         field('password', pwInput('password', isSignup ? 'new-password' : 'current-password'), true, '', isSignup ? T('password_hint') : '') +
         (isSignup ? field('confirm_password', pwInput('confirm', 'new-password'), true) : '') +
         (srv.needKey ? field('access_key', '<input class="input" name="key" type="password" autocomplete="off" required>', true, '', T('access_key_desc')) : '') +
@@ -2411,7 +2413,7 @@
         var isSignup = st.tab === 'signup';
         var val = {
           name: form.name ? form.name.value : '', identifier: form.identifier.value, password: form.password.value,
-          confirm: form.confirm ? form.confirm.value : null
+          confirm: form.confirm ? form.confirm.value : null, recovery: form.recovery ? form.recovery.value : null
         };
         if (form.key) S.setAccessKey(form.key.value.trim());
         var bad = A.validate(val, isSignup);
@@ -2422,6 +2424,7 @@
           U.toast(t(isNew ? 'auth_welcome_new' : 'auth_welcome', { name: s.user.name }), 'success');
           root.innerHTML = '';
           enterApp(s);
+          if (V.needsGmail(s.user)) setTimeout(function () { if (signedIn && !document.querySelector('.modal-backdrop')) addGmail(); }, 1500);
         }
         function showError(e2) {
           if (e2.code === 'err_access_key') { keep(); st.server = Object.assign({}, st.server, { needKey: true }); render(); }
@@ -2665,6 +2668,11 @@
     });
   }
 
+  /** Mobile-number account: add or change the Gmail for password codes, then show it wherever it is on screen. */
+  function addGmail() {
+    V.recoveryModal(function () { document.querySelectorAll('[data-up-gmail]').forEach(function (b) { b.remove(); }); if (current && current.nav === 'accounts' && current.refresh) current.refresh(); });
+  }
+
   function userMenuHtml() {
     var s = A.session();
     if (!s) return '';
@@ -2676,6 +2684,7 @@
       '<a class="up-item" href="#/accounts">' + icon('user') + T('my_account') + '</a>' +
       '<button type="button" class="up-item" data-up-qr>' + icon('qr') + T('qr_mine') + '</button>' +
       '<button type="button" class="up-item" data-up-pw>' + icon('lock') + T('change_password') + '</button>' +
+      (V.needsGmail(u) ? '<button type="button" class="up-item" data-up-gmail>' + icon('mail') + T('recovery_add') + '</button>' : '') +
       '<button type="button" class="up-item up-small" data-up-lang>' + icon('globe') + T('language') + ': ' + T('lang_switch') + '</button>' +
       '<button type="button" class="up-item up-small" data-up-theme>' + icon(U.prefs.theme === 'dark' ? 'sun' : 'moon') + T(U.prefs.theme === 'dark' ? 'theme_light' : 'theme_dark') + '</button>' +
       '<a class="up-item" href="#/help">' + icon('help') + T('nav_help') + '</a>' +
@@ -2689,6 +2698,7 @@
     btn.addEventListener('click', function (e) { e.stopPropagation(); pop.hidden = !pop.hidden; btn.setAttribute('aria-expanded', String(!pop.hidden)); });
     pop.addEventListener('click', function (e) {
       if (e.target.closest('[data-up-pw]')) { pop.hidden = true; passwordModal(); }
+      else if (e.target.closest('[data-up-gmail]')) { pop.hidden = true; addGmail(); }
       else if (e.target.closest('[data-up-qr]')) { pop.hidden = true; V.accountModal(A.session().user); }
       else if (e.target.closest('[data-up-lang]')) { pop.hidden = true; setLanguage(U.prefs.lang === 'en' ? 'bn' : 'en'); }
       else if (e.target.closest('[data-up-theme]')) { pop.hidden = true; setThemeMode(U.prefs.theme === 'dark' ? 'light' : 'dark'); }
@@ -2774,7 +2784,7 @@
 
       var mine = entryStats(u.id);
       h += '<div class="grid g-2 acct-top"><section class="card me-card"><div class="me-head">' + V.avatarButton(u) + '<div><h2>' + esc(u.name) + '</h2>' +
-        '<div class="me-id">' + icon(u.idType === 'phone' ? 'phone' : 'mail') + '<span>' + esc(u.identifier) + '</span></div>' + roleBadge(u.role) + '</div></div>' +
+        '<div class="me-id">' + icon(u.idType === 'phone' ? 'phone' : 'mail') + '<span>' + esc(u.identifier) + '</span></div>' + roleBadge(u.role) + '</div></div>' + V.recoveryLine(u) +
         '<dl class="me-facts"><div><dt>' + T('acct_signed_up') + '</dt><dd>' + esc(U.timeAgo(me.createdAt || u.createdAt)) + '</dd></div>' +
         '<div><dt>' + T('acct_last_login') + '</dt><dd>' + esc(U.timeAgo(me.lastLoginAt || s.at)) + '</dd></div>' +
         '<div><dt>' + T('acct_logins') + '</dt><dd>' + (me.loginCount ? U.loc(me.loginCount) : '—') + '</dd></div>' +
@@ -2800,7 +2810,7 @@
         '<div class="table-wrap"><table class="table responsive"><thead><tr><th>' + T('name') + '</th><th>' + T('acct_role') + '</th><th>' + T('acct_signed_up') + '</th><th>' + T('acct_last_login') + '</th><th class="r">' + T('acct_logins') + '</th><th class="r">' + T('acct_entries') + '</th><th class="r">' + T('acct_sales_by') + '</th><th>' + T('status') + '</th>' + (L2.isOwner ? '<th class="r">' + T('actions') + '</th>' : '') + '</tr></thead><tbody>' +
         (users.length ? users.map(function (x) {
           var sx = entryStats(x.id), self = x.id === u.id;
-          return '<tr><td data-label="' + T('name') + '"><div class="cell-party">' + V.avatar(x) + '<div><b>' + esc(x.name) + (self ? ' <small class="muted">(' + T('acct_you') + ')</small>' : '') + '</b><small>' + esc(x.identifier) + '</small></div><button type="button" class="icon-btn" data-qr-user="' + x.id + '" title="' + T('qr_title') + '" aria-label="' + T('qr_title') + '">' + icon('qr') + '</button></div></td>' +
+          return '<tr><td data-label="' + T('name') + '"><div class="cell-party">' + V.avatar(x) + '<div><b>' + esc(x.name) + (self ? ' <small class="muted">(' + T('acct_you') + ')</small>' : '') + '</b><small>' + esc(x.identifier) + '</small>' + ((self ? V.needsGmail(u) : V.needsGmail(x)) ? '<small class="no-gmail">' + T('recovery_none') + '</small>' : '') + '</div><button type="button" class="icon-btn" data-qr-user="' + x.id + '" title="' + T('qr_title') + '" aria-label="' + T('qr_title') + '">' + icon('qr') + '</button></div></td>' +
             '<td data-label="' + T('acct_role') + '">' + roleBadge(x.role) + '</td>' +
             '<td data-label="' + T('acct_signed_up') + '">' + esc(U.timeAgo(x.createdAt)) + '</td>' +
             '<td data-label="' + T('acct_last_login') + '">' + esc(U.timeAgo(x.lastLoginAt)) + '</td>' +
@@ -2909,9 +2919,10 @@
         });
       });
       bodyEl.addEventListener('click', function (e) {
-        var b = e.target.closest('[data-toggle-user],[data-reset-user],[data-qr-me],[data-qr-user],[data-hist],[data-photo]');
+        var b = e.target.closest('[data-toggle-user],[data-reset-user],[data-qr-me],[data-qr-user],[data-hist],[data-photo],[data-recovery]');
         if (!b) return;
         if ('photo' in b.dataset) V.photoModal();
+        else if ('recovery' in b.dataset) addGmail();
         else if ('qrMe' in b.dataset) V.accountModal(A.session().user);
         else if (b.dataset.qrUser) {
           var who = ((state.list && state.list.users) || []).filter(function (x) { return x.id === b.dataset.qrUser; })[0];

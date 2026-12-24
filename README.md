@@ -95,12 +95,13 @@ The same app is live, free, at four addresses:
 
 - **Connect another device with the QR code.** Account menu → **My QR code** (or **Admin Accounts**). Scan it with the other phone's camera: the website opens with the account filled in. **The password is never in the code** and must still be typed.
 - **Profile picture.** On **Admin Accounts**, press your picture (or your initials), choose a photo, move and zoom it, **Save**. It is made small on the device and appears on your other devices.
-- **Forgot password?** On the sign-in page press **Forgot password?**, enter your Gmail, then type the 6-digit code from the mail and a new password. A code works once, for 10 minutes, and for 5 tries. All other devices are signed out. This needs the one-time Gmail setup below. Staff accounts with a mobile number: the owner gives a new password on **Admin Accounts**.
+- **Forgot password?** On the sign-in page press **Forgot password?**, enter the Gmail or mobile number you sign in with, then type the 6-digit code from the mail and a new password. A code works once, for 10 minutes, and for 5 tries. All other devices are signed out. This needs the one-time Gmail setup below.
+- **Every account can get a code.** An account made with a Gmail gets it there. An account with a **mobile number** has a **Gmail for password codes**: new shops give it when they sign up; accounts made earlier, and staff, are asked for it after signing in (or press **Add Gmail** on **Admin Accounts**). It can only be set with the account password, and others in the shop see only whether there is one. For staff the owner can also still give a new password on **Admin Accounts**.
 - **Nobody can wipe the shop without the password.** **Erase all data** and **Restore from backup** ask for the account password first, and online only the owner can do them. The server checks it too: if more than 30 entries are deleted within an hour without the password, it puts them back and asks. Before an erase a copy is kept (**Before erasing**, in the online backups), a backup file is saved on the device, and there is an **Undo** button. Editing and deleting single entries works as always.
 
 #### Gmail codes for "Forgot password?" (one-time setup, free)
 
-The codes are sent from your own Gmail. Until this is set up, the app says that codes are not switched on yet; everything else works.
+The codes are sent from your own Gmail. You set up **one** sending Gmail, and it sends the codes for **every** account of every shop. Until this is set up, the app says that codes are not switched on yet; everything else works.
 
 1. The Gmail account that will send the codes needs **2-Step Verification** (Google Account → Security).
 2. Open https://myaccount.google.com/apppasswords, type a name such as `Our Trade Link`, press **Create**, and copy the 16 letters. This is an *app password*: it is not your normal Gmail password, and you can delete it at any time.
@@ -301,7 +302,7 @@ A product with nothing in stock is always shown as **Out of stock** and as somet
 npm test
 ```
 
-106 automated tests cover:
+108 automated tests cover:
 
 - **Calculations** (`tests/calc.test.js`): stock per product (including Rod in kg with decimals), weighted average cost, every invoice total, discounts and transport, customer and supplier dues and advances, due ageing (oldest bills paid first), ledgers with running balance, dashboard totals, daily chart, search ranking, invoice numbering, validation, Gmail / mobile number clean-up, Bangla-digit input, money rounding (all money is computed in whole paisa, so ৳ totals never drift).
 - **Accounts** (`tests/auth.test.js`): owner sign-up, staff sign-up with no code, sign-in by Gmail or mobile, wrong password and lock-out, log out, sessions, turning accounts off, password reset and change, every entry stamped with its account.

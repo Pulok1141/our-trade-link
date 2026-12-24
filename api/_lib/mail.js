@@ -46,7 +46,7 @@ function smtpSend(o) {
       while (!over && (m = /^(?:\d{3}-[^\n]*\n)*(\d{3})(?: [^\n]*)?\r?\n/.exec(buf))) {
         buf = buf.slice(m[0].length);
         const [want, next] = steps[i];
-        if (Number(m[1]) !== want) return end(new Error('mail step ' + i + ' answered ' + m[1])); // never logs the address or password
+        if (Number(m[1]) !== want) return end(Object.assign(new Error('mail step ' + i + ' answered ' + m[1]), { signIn: i === 2 && /^5/.test(m[1]) })); // never logs the address or password
         sock.write(next + '\r\n');
         if (++i === steps.length) return end();
       }
@@ -77,11 +77,11 @@ function createMailer(o) {
   }
   return {
     sendCode: (x) => send(x.to, x.code + ' is your Our Trade Link code',
-      'Your code: ' + x.code + '\n\nEnter it in Our Trade Link to set a new password. It works for ' + x.minutes + ' minutes. Never give it to anyone.\nIf you did not ask for it, ignore this mail: your password stays the same.\n\n' +
+      'Your code: ' + x.code + '\n' + (x.account ? 'Account: ' + x.account + '\n' : '') + '\nEnter it in Our Trade Link to set a new password. It works for ' + x.minutes + ' minutes. Never give it to anyone.\nIf you did not ask for it, ignore this mail: your password stays the same.\n\n' +
       'আপনার কোড: ' + x.code + '\n\nনতুন পাসওয়ার্ড দিতে এটি Our Trade Link-এ লিখুন। কোডটি ' + x.minutes + ' মিনিট কাজ করবে। কাউকে দেবেন না।\nআপনি না চেয়ে থাকলে এই মেইল বাদ দিন: পাসওয়ার্ড আগের মতোই থাকবে।',
       page(['<p style="margin:0 0 6px">Hello ' + esc(x.name) + ',</p><p style="margin:0">Your code to set a new password:</p>',
         '<p style="margin:16px 0;font-size:34px;font-weight:800;letter-spacing:8px;color:#e5172a">' + esc(x.code) + '</p>',
-        '<p style="margin:0 0 14px">It works for ' + x.minutes + ' minutes. Never give it to anyone. If you did not ask for it, ignore this mail: your password stays the same.</p>',
+        (x.account ? '<p style="margin:0 0 14px">Account: <b>' + esc(x.account) + '</b></p>' : '') + '<p style="margin:0 0 14px">It works for ' + x.minutes + ' minutes. Never give it to anyone. If you did not ask for it, ignore this mail: your password stays the same.</p>',
         '<p style="margin:0;color:#50505a">নতুন পাসওয়ার্ড দেওয়ার কোড এটি। ' + x.minutes + ' মিনিট কাজ করবে। কাউকে দেবেন না। আপনি না চেয়ে থাকলে এই মেইল বাদ দিন।</p>'])),
     sendChanged: (x) => send(x.to, 'Your Our Trade Link password was changed',
       'The password of your Our Trade Link account was just changed with a code from this Gmail. All other devices were signed out.\nIf this was not you, secure your Gmail first, then use "Forgot password?" again.\n\nআপনার পাসওয়ার্ড এইমাত্র বদলানো হয়েছে। আপনি না করে থাকলে আগে আপনার জিমেইল সুরক্ষিত করুন, তারপর আবার "পাসওয়ার্ড ভুলে গেছেন?" চাপুন।',

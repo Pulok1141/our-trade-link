@@ -142,8 +142,17 @@ function publicUser(u) {
   return {
     id: u.id, name: u.name, identifier: u.identifier, idType: u.idType, role: u.role,
     createdAt: u.createdAt, lastLoginAt: u.lastLoginAt || null, loginCount: u.loginCount || 0,
-    disabled: !!u.disabled, passwordChangedAt: u.passwordChangedAt || null
+    disabled: !!u.disabled, passwordChangedAt: u.passwordChangedAt || null, hasGmail: !!codeGmail(u)
   };
+}
+/** The Gmail that gets the "forgot password" codes of an account: its own, or the one added to a mobile-number account. */
+function codeGmail(u) { return u.idType === 'email' ? u.identifier : u.recovery || ''; }
+/** What a person sees of the own account. Others in the shop only see whether there is a Gmail, not which one. */
+function ownUser(u) { return Object.assign(publicUser(u), u.recovery ? { recovery: u.recovery } : {}); }
+function recoveryGmail(raw) {
+  const id = normalizeIdentifier(raw);
+  if (!id || id.type !== 'email') throw new CloudError('err_recovery_gmail');
+  return id.value;
 }
 function publicShop(info, shopId) {
   return info ? { id: info.id, name: info.name, createdAt: info.createdAt } : { id: shopId, name: 'Our Trade Link', createdAt: null };
@@ -271,12 +280,13 @@ function createCloud(opts) {
     if (name.length < 2) throw new CloudError('err_name');
     const password = checkPassword(body.password);
     const salt = hex(16);
+    const recovery = id.type === 'phone' && body.recovery ? { recovery: recoveryGmail(body.recovery) } : {};
     return Object.assign({
       id: 'u-' + hex(6), name, identifier: id.value, idType: id.type, role,
       salt, hash: hashPassword(password, salt),
       createdAt: now(), createdIp: meta.ip || '', createdUa: cleanUa(meta.ua),
       lastLoginAt: null, loginCount: 0, disabled: false
-    }, extra || {});
+    }, recovery, extra || {});
   }
 
   async function withShopLock(shopId, fn) {
@@ -312,7 +322,7 @@ function createCloud(opts) {
       ['SADD', K.shops, shopId]
     ].concat(sess.cmds, loginEntry(shopId, { userId: user.id, identifier: user.identifier, ok: true, kind: 'signup', ip: meta.ip || '', ua: cleanUa(meta.ua) })));
     log('shop created', shopId);
-    return { token: sess.token, user: publicUser(user), shop: publicShop(info) };
+    return { token: sess.token, user: ownUser(user), shop: publicShop(info) };
   }
 
   async function login(body, meta) {
@@ -350,15 +360,15 @@ function createCloud(opts) {
     const res = await r.multi([['HSET', K.users(shopId), user.id, JSON.stringify(user)], ['DEL', K.fail(id.value)], ['GET', K.info(shopId)]]
       .concat(sess.cmds, loginEntry(shopId, Object.assign({ userId: user.id, ok: true, kind: 'login' }, who))));
     await tidySessions(shopId, user.id);
-    return { token: sess.token, user: publicUser(user), shop: publicShop(parse(res[2]), shopId) };
+    return { token: sess.token, user: ownUser(user), shop: publicShop(parse(res[2]), shopId) };
   }
 
-  /* ---------------- forgot password: a code sent to the account's own Gmail ---------------- */
+  /* ---------------- forgot password: a code sent to the account's Gmail ---------------- */
 
-  /** Step 1. The answer is the same whether or not the Gmail has an account. */
+  /** Step 1. The answer is the same whether or not there is such an account, or a Gmail on it. */
   async function forgot(body, meta) {
     const id = normalizeIdentifier(body && body.identifier);
-    if (!id || id.type !== 'email') throw new CloudError('err_forgot_gmail');
+    if (!id) throw new CloudError('err_forgot_gmail');
     if (!mail) throw new CloudError('err_mail_off', 503);
     await rateLimit('forgot', meta.ip, 20, 3600);
     if ((await r.cmd('SET', K.codeWait(id.value), '1', 'NX', 'EX', CODE_WAIT_S)) !== 'OK') {
@@ -369,15 +379,19 @@ function createCloud(opts) {
     const out = { minutes: CODE_MINUTES, wait: CODE_WAIT_S };
     const claim = await r.cmd('GET', K.id(id.value));
     const user = claim ? parse(await r.cmd('HGET', K.users(claim.split(':')[0]), claim.split(':')[1])) : null;
-    if (!user || user.disabled) return out;
+    const to = user && !user.disabled ? codeGmail(user) : '';
+    if (!to) return out;
+    if (to !== id.value) { // several mobile accounts can share one Gmail: it too gets only so many codes a day
+      try { await rateLimit('forgot-id', to, CODES_PER_DAY, 24 * 3600); } catch (e) { if (e.code === 'err_rate_limited') return out; throw e; }
+    }
     const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0'), salt = hex(16);
     await r.multi([['SET', K.code(id.value), JSON.stringify({ salt, hash: hashPassword(code, salt), claim }), 'EX', CODE_MINUTES * 60], ['DEL', K.codeTries(id.value)]]);
     try {
-      await mail.sendCode({ to: id.value, name: user.name, code, minutes: CODE_MINUTES });
+      await mail.sendCode({ to, name: user.name, code, minutes: CODE_MINUTES, account: id.type === 'phone' ? '•••••••' + id.value.slice(-4) : '' });
     } catch (e) {
       log('code mail failed', e && e.message);
       await r.pipeline([['DEL', K.code(id.value)], ['DEL', K.codeWait(id.value)]]);
-      throw new CloudError('err_mail_failed', 502);
+      throw new CloudError(e && e.signIn ? 'err_mail_login' : 'err_mail_failed', 502);
     }
     return out;
   }
@@ -386,7 +400,7 @@ function createCloud(opts) {
   async function recover(body, meta) {
     body = body || {};
     const id = normalizeIdentifier(body.identifier);
-    if (!id || id.type !== 'email') throw new CloudError('err_forgot_gmail');
+    if (!id) throw new CloudError('err_forgot_gmail');
     const next = checkPassword(body.password);
     await rateLimit('recover', meta.ip, 40, 3600);
     const [tries, raw] = await r.pipeline([['INCR', K.codeTries(id.value)], ['GET', K.code(id.value)]]);
@@ -412,8 +426,8 @@ function createCloud(opts) {
     const sess = newSessionCmds(shopId, user, meta);
     const res = await r.multi([['HSET', K.users(shopId), userId, JSON.stringify(user)], ['DEL', K.fail(id.value), K.codeTries(id.value), K.codeWait(id.value)], ['GET', K.info(shopId)]]
       .concat(sess.cmds, loginEntry(shopId, { userId, identifier: id.value, ip: meta.ip || '', ua: cleanUa(meta.ua), ok: true, kind: 'recover' })));
-    if (mail) await mail.sendChanged({ to: id.value }).catch((e) => log('notice mail failed', e && e.message));
-    return { token: sess.token, user: publicUser(user), shop: publicShop(parse(res[2]), shopId) };
+    if (mail && codeGmail(user)) await mail.sendChanged({ to: codeGmail(user) }).catch((e) => log('notice mail failed', e && e.message));
+    return { token: sess.token, user: ownUser(user), shop: publicShop(parse(res[2]), shopId) };
   }
 
   async function logout(a) {
@@ -435,7 +449,7 @@ function createCloud(opts) {
 
   async function me(a) {
     const [logins, info] = await r.pipeline([['LRANGE', K.logins(a.shopId), 0, 299], ['GET', K.info(a.shopId)]]);
-    return { user: publicUser(a.user), shop: publicShop(parse(info), a.shopId), logins: historyFrom(logins, a.user.id, 30) };
+    return { user: ownUser(a.user), shop: publicShop(parse(info), a.shopId), logins: historyFrom(logins, a.user.id, 30) };
   }
 
   async function list(a) {
@@ -444,7 +458,7 @@ function createCloud(opts) {
     const counts = users.length ? await r.pipeline(users.map((u) => ['SCARD', K.userSessions(a.shopId, u.id)])) : [];
     const isOwner = a.user.role === 'owner';
     return {
-      users: users.map((u, i) => Object.assign(publicUser(u), { activeSessions: counts[i] || 0 })),
+      users: users.map((u, i) => Object.assign(u.id === a.user.id ? ownUser(u) : publicUser(u), { activeSessions: counts[i] || 0 })),
       me: a.user.id,
       isOwner,
       shop: publicShop(parse(info), a.shopId),
@@ -504,7 +518,20 @@ function createCloud(opts) {
     u.passwordChangedAt = now();
     await r.cmd('HSET', K.users(a.shopId), u.id, JSON.stringify(u));
     await endSessions(a.shopId, u.id, a.hash); // other devices sign in again with the new password
-    return { user: publicUser(u) };
+    return { user: ownUser(u) };
+  }
+
+  /** A mobile-number account adds or changes the Gmail that gets its codes. Only with the account password. */
+  async function setRecovery(a, body) {
+    body = body || {};
+    const u = a.user;
+    if (u.idType === 'email') throw new CloudError('err_recovery_gmail'); // its own Gmail already gets the codes
+    await rateLimit('recovery', a.shopId + ':' + u.id, 10, 600);
+    const gmail = recoveryGmail(body.gmail);
+    if (!safeEqualHex(hashPassword(String(body.password || ''), u.salt), u.hash)) throw new CloudError('err_current_password', 403);
+    u.recovery = gmail;
+    await r.pipeline([['HSET', K.users(a.shopId), u.id, JSON.stringify(u)], ['DEL', K.code(u.identifier)]]); // a code sent to an earlier Gmail stops working
+    return { user: ownUser(u) };
   }
 
   /** The owner's password once more, before everything is erased or replaced. A copy of the shop is put aside first. */
@@ -834,6 +861,7 @@ function createCloud(opts) {
       if (route === 'auth/logout' && method === 'POST') return ok(await logout(a));
       if (route === 'auth/me' && method === 'GET') return ok(await me(a));
       if (route === 'auth/password' && method === 'POST') return ok(await changePassword(a, req.body));
+      if (route === 'auth/recovery' && method === 'POST') return ok(await setRecovery(a, req.body));
       if (route === 'auth/verify' && method === 'POST') return ok(await verify(a, req.body));
       if (route === 'accounts' && method === 'GET') return ok(await list(a));
       if (route === 'accounts/add' && method === 'POST') return ok(await addUser(a, req.body, meta));

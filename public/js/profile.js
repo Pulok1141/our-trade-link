@@ -198,7 +198,7 @@
       U.modal({
         title: t('forgot_title'), size: 'sm',
         body: '<form class="grid" data-ask novalidate><p class="muted">' + T('forgot_s1') + '</p>' +
-          H.field('gmail_address', '<input class="input" name="identifier" type="email" inputmode="email" autocomplete="username" placeholder="yourname@gmail.com" value="' + esc(id && id.type === 'email' ? id.value : '') + '">', true) +
+          H.field('gmail_or_mobile', '<input class="input" name="identifier" type="text" inputmode="email" autocapitalize="none" spellcheck="false" autocomplete="username" placeholder="name@gmail.com · 01XXXXXXXXX" value="' + esc(id ? id.value : '') + '">', true) +
           '<button type="submit" class="btn btn-primary btn-block">' + icon('mail') + T('forgot_send') + '</button></form>' +
           '<form class="grid" data-set novalidate hidden><p class="notice">' + icon('mail') + '<span data-sent></span></p><input type="hidden" name="identifier" autocomplete="username">' +
           H.field('forgot_code', '<input class="input code-input" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" placeholder="••••••">', true) +
@@ -259,6 +259,49 @@
       });
     }
 
-    return { forgotModal: forgotModal, avatar: avatar, avatarButton: avatarButton, photoModal: photoModal, askPassword: askPassword, mayErase: mayErase };
+    /* ---------- accounts with a mobile number: the Gmail that gets the codes ---------- */
+
+    /** The server said this account has no Gmail yet, so a forgotten password could not be replaced by its person. */
+    function needsGmail(u) { return A.isCloud() && !!u && u.idType === 'phone' && u.hasGmail === false; }
+
+    function recoveryLine(u) {
+      if (!A.isCloud() || u.idType !== 'phone') return '';
+      if (needsGmail(u)) return '<div class="notice recovery-note" data-recovery-note>' + icon('mail') + '<div><span>' + T('recovery_missing') + '</span><button type="button" class="btn btn-primary btn-sm" data-recovery>' + icon('plus') + T('recovery_add') + '</button></div></div>';
+      return u.recovery ? '<div class="me-id recovery-line">' + icon('mail') + '<span><small>' + T('recovery_gmail') + '</small><b>' + esc(u.recovery) + '</b></span><button type="button" class="btn btn-ghost btn-sm" data-recovery>' + T('recovery_change') + '</button></div>' : '';
+    }
+
+    function recoveryModal(done) {
+      var s = A.session();
+      if (!s || document.querySelector('[data-recform]')) return;
+      U.modal({
+        title: t('recovery_title'), size: 'sm',
+        body: '<form class="grid" data-recform novalidate><p class="muted">' + T('recovery_desc') + '</p>' +
+          H.field('recovery_gmail', '<input class="input" name="gmail" type="email" inputmode="email" autocomplete="email" placeholder="yourname@gmail.com" value="' + esc(s.user.recovery || '') + '">', true) +
+          H.field('current_password', H.pwInput('password', 'current-password'), true) +
+          '<div class="form-errors" role="alert" data-err hidden></div><button type="submit" hidden></button></form>',
+        footer: '<button type="button" class="btn btn-ghost" data-close>' + T('move_later') + '</button><button type="button" class="btn btn-primary" data-ok>' + icon('check') + T('save') + '</button>',
+        onMount: function (el, close) {
+          H.bindEyes(el);
+          var f = el.querySelector('[data-recform]'), ok = el.querySelector('[data-ok]'), err = el.querySelector('[data-err]');
+          function submit(e) {
+            if (e) e.preventDefault();
+            if (ok.disabled) return;
+            err.hidden = true; ok.disabled = true; ok.classList.add('loading');
+            A.setRecovery(f.gmail.value, f.password.value).then(function (u) {
+              close();
+              U.toast(t('recovery_saved', { id: u.recovery }), 'success');
+              if (done) done(u);
+            }, function (e2) {
+              ok.disabled = false; ok.classList.remove('loading');
+              err.textContent = H.errorText(e2); err.hidden = false;
+            });
+          }
+          f.addEventListener('submit', submit);
+          ok.addEventListener('click', submit);
+        }
+      });
+    }
+
+    return { needsGmail: needsGmail, recoveryLine: recoveryLine, recoveryModal: recoveryModal, forgotModal: forgotModal, avatar: avatar, avatarButton: avatarButton, photoModal: photoModal, askPassword: askPassword, mayErase: mayErase };
   };
 })(typeof self !== 'undefined' ? self : this);
