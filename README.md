@@ -8,6 +8,7 @@ A live, multi-device shop manager for a cement and building materials shop. It w
 - https://our-trade-link.vercel.app/ (Vercel, main address, holds the online database)
 - https://pulok1141.github.io/our-trade-link/ (GitHub Pages)
 - https://ourtradelink.vercel.app/ (Vercel, second copy)
+- https://our-trade-link.onrender.com/ (Render)
 
 - **Products:** Cement (Bag/Bags), Bricks (Pieces), Sand (Bag/Bags), Concrete (Bag/Bags), Red Sand (Bag/Bags), Rod (Kg, decimals allowed such as 250.5 kg). You can add more products with their own units.
 - **Money:** Taka (৳), shown with Bangladeshi grouping (৳ 1,25,000).
@@ -68,18 +69,19 @@ Options (all optional):
 
 Double-click `public\index.html`. The app runs fully in the browser and saves to that browser's storage. Accounts are kept on that browser only, and sync between devices is off in this mode.
 
-### Online versions (GitHub Pages and Vercel)
+### Online versions (Vercel, GitHub Pages and Render)
 
-The same app is live, free, at three addresses:
+The same app is live, free, at four addresses:
 
 | Address | Host | Updates |
 |---|---|---|
 | **https://our-trade-link.vercel.app/** | Vercel, your account (project `our-trade-link`, linked to this GitHub repository). **Holds the online database.** | automatically: Vercel builds every change pushed to GitHub |
 | **https://pulok1141.github.io/our-trade-link/** | GitHub Pages | automatically, after GitHub runs all tests (publishes only if they pass) |
 | **https://ourtradelink.vercel.app/** | Vercel, second account (project `our-trade-link`) | at the same time, if the `VERCEL_TOKEN` secret of that account is set (see below) |
+| **https://our-trade-link.onrender.com/** | Render, your account (free static site, set up by `render.yaml`) | automatically, after all tests on GitHub have passed |
 
-- All three work on any phone or computer with a browser, install as an app (HTTPS, so phones can install it fully), and keep working with no internet once opened.
-- **Online accounts: one account on every device.** All three addresses use the same online database (behind https://our-trade-link.vercel.app). Sign in with your Gmail or mobile number on any phone or computer, at any of them, and you see the same shop data. Changes from other devices arrive within about 30 seconds. For daily work, install the app from **https://our-trade-link.vercel.app/**.
+- All of them work on any phone or computer with a browser, install as an app (HTTPS, so phones can install it fully), and keep working with no internet once opened.
+- **Online accounts: one account on every device.** All these addresses use the same online database (behind https://our-trade-link.vercel.app). Sign in with your Gmail or mobile number on any phone or computer, at any of them, and you see the same shop data. Changes from other devices arrive within about 30 seconds. For daily work, install the app from **https://our-trade-link.vercel.app/**.
 - **Works offline too.** Every signed-in device also keeps the whole shop on the device. Without internet you can still sign in (on a device used before) and keep selling; the changes go online by themselves when the internet returns.
 - Until the online database is connected (see *Online database* below), the websites keep working in device-only mode as before.
 
@@ -299,7 +301,7 @@ A product with nothing in stock is always shown as **Out of stock** and as somet
 npm test
 ```
 
-105 automated tests cover:
+106 automated tests cover:
 
 - **Calculations** (`tests/calc.test.js`): stock per product (including Rod in kg with decimals), weighted average cost, every invoice total, discounts and transport, customer and supplier dues and advances, due ageing (oldest bills paid first), ledgers with running balance, dashboard totals, daily chart, search ranking, invoice numbering, validation, Gmail / mobile number clean-up, Bangla-digit input, money rounding (all money is computed in whole paisa, so ৳ totals never drift).
 - **Accounts** (`tests/auth.test.js`): owner sign-up, staff sign-up with no code, sign-in by Gmail or mobile, wrong password and lock-out, log out, sessions, turning accounts off, password reset and change, every entry stamped with its account.

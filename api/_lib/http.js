@@ -10,6 +10,7 @@ const DEFAULT_ORIGINS = [
   'https://pulok1141.github.io',
   'https://our-trade-link.vercel.app',
   'https://ourtradelink.vercel.app',
+  'https://our-trade-link.onrender.com',
   'https://our-trade-link-nine.vercel.app'
 ];
 

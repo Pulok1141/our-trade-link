@@ -308,6 +308,9 @@ test('only the app\'s own websites may call the API from a browser', async () =>
     assert.match(pre.headers.get('access-control-allow-headers'), /Authorization/);
     const gh = await call(app, 'GET', 'health', null, null, { Origin: 'https://pulok1141.github.io' });
     assert.equal(gh.headers.get('access-control-allow-origin'), 'https://pulok1141.github.io');
+    const onRender = await call(app, 'GET', 'health', null, null, { Origin: 'https://our-trade-link.onrender.com' });
+    assert.equal(onRender.headers.get('access-control-allow-origin'), 'https://our-trade-link.onrender.com');
+    assert.equal((await call(app, 'POST', 'auth/login', owner, null, { Origin: 'https://other.onrender.com' })).status, 403, 'only this one Render address');
     const evil = await call(app, 'POST', 'auth/login', owner, null, { Origin: 'https://evil.example' });
     assert.equal(evil.status, 403);
     assert.equal(evil.headers.get('access-control-allow-origin'), null);

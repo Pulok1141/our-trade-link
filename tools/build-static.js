@@ -1,10 +1,10 @@
 /*!
- * Makes the website copy for free hosts (GitHub Pages, Vercel).   Run:  npm run build
+ * Makes the website copy for free hosts (GitHub Pages, Vercel, Render).   Run:  npm run build
  *  - copies public/ to dist/
  *  - tells the page where its data is saved (--api=...):
  *      none                device-only: everything is saved in each browser (the default)
  *      cloud               the online database behind this same address (the Vercel website)
- *      https://address/    the online database at another address (the GitHub Pages copy uses the Vercel one)
+ *      https://address/    the online database at another address (the GitHub Pages and Render copies use the Vercel one)
  *  - adds the page rule from tools/csp.js: only the app's own files may run, and data goes only to the online database
  *  - stamps this release on the app files, so a browser never mixes old and new files after an update
  * Your own public/ folder is not changed, so the shop server keeps working as before.
@@ -23,7 +23,7 @@ const { policy } = require('./csp.js');
 const ROOT = path.join(__dirname, '..');
 
 function releaseId(env) {
-  const sha = String(env.GITHUB_SHA || env.VERCEL_GIT_COMMIT_SHA || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const sha = String(env.GITHUB_SHA || env.VERCEL_GIT_COMMIT_SHA || env.RENDER_GIT_COMMIT || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   return sha.slice(0, 8) || Date.now().toString(36);
 }
 
