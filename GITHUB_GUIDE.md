@@ -1,7 +1,11 @@
 # Our Trade Link on GitHub
 
 - **Repository:** https://github.com/Pulok1141/our-trade-link (public)
-- **Live website:** https://pulok1141.github.io/our-trade-link/
+- **Live websites (same account and data on all):**
+  - https://our-trade-link.vercel.app/ (main)
+  - https://our-trade-link.onrender.com/ (Render)
+  - https://pulok1141.github.io/our-trade-link/ (GitHub Pages)
+  - https://ourtradelink.vercel.app/ (second copy)
 - **Contributor:** Mahmudul Hasan Pulok (Pulok1141) only
 
 This folder is already connected to the repository. Every commit made here uses your name and your GitHub address `126690365+Pulok1141@users.noreply.github.com`, which links each commit to your account while keeping your Gmail private (your GitHub account is set to keep emails private). Your shop data (`data/`) is never uploaded: `.gitignore` blocks it.
