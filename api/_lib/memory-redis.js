@@ -121,6 +121,7 @@ function createMemoryRedis(opts) {
     SMEMBERS(k) { const e = typed(k, 'set'); return e ? Array.from(e.value) : []; },
     SCARD(k) { const e = typed(k, 'set'); return e ? e.value.size : 0; },
     LPUSH(k, ...vs) { const e = typed(k, 'list', true); vs.forEach((v) => e.value.unshift(String(v))); return e.value.length; },
+    LLEN(k) { const e = typed(k, 'list'); return e ? e.value.length : 0; },
     LRANGE(k, a, b) {
       const e = typed(k, 'list');
       if (!e) return [];

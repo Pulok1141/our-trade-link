@@ -213,6 +213,7 @@
     if (snapshotVersion === version && snapshotCache) return snapshotCache;
     var s = {};
     COLS.forEach(function (c) { s[c] = Array.from(state[c].values()); });
+    Object.defineProperty(s, 'frozen', { value: true }); // never changed after this, so calc.js may index it once
     snapshotCache = s;
     snapshotVersion = version;
     return s;
@@ -270,6 +271,9 @@
   }
 
   function on(fn) { listeners.add(fn); return function () { listeners.delete(fn); }; }
+  /** The server put back entries because many were deleted without the account password: [{ col, id }]. */
+  var refusedListeners = new Set();
+  function onRefused(fn) { refusedListeners.add(fn); return function () { refusedListeners.delete(fn); }; }
   function onStatus(fn) { statusListeners.add(fn); fn(Object.assign({}, status)); return function () { statusListeners.delete(fn); }; }
 
   /* ---------------- multi-tab ---------------- */
@@ -426,6 +430,7 @@
       return store.write({ records: applied, outboxDel: outboxDel, outboxAdd: outboxAdd, meta: Object.assign({}, meta) }).then(function () {
         if (gen !== openGen) return false;
         if (applied.length) { notify('remote', applied); broadcastTabs(applied); }
+        if ((data.refused || []).length) refusedListeners.forEach(function (fn) { try { fn(data.refused); } catch (e) { console.error(e); } });
         ensureEvents();
         setStatus({ mode: 'online', lastSync: meta.lastSync, syncing: false });
         return true;
@@ -489,6 +494,7 @@
     });
     COLS.forEach(function (c) {
       state[c].forEach(function (r) {
+        if (c === 'settings' && r.id.indexOf('photo-') === 0) return; // profile pictures are not shop data
         if (!keep[keyOf(c, r.id)] && !r.deleted) {
           var copy = clone(r);
           copy.deleted = true;
@@ -637,6 +643,7 @@
     remove: remove,
     on: on,
     onStatus: onStatus,
+    onRefused: onRefused,
     syncNow: function () { return sync(); },
     setAuth: setAuth,
     serverAvailable: function () { return canServer; },

@@ -126,7 +126,7 @@
 
   var C = root.OTLCalc;
   var ITER = 40000;
-  var LS_SESSION = 'otl:session', LS_DEVICE = 'otl:device-accounts', LS_LIST = 'otl:accounts-cache', LS_LOCAL = 'otl:local-accounts', LS_HISTORY = 'otl:device-logins';
+  var LS_SESSION = 'otl:session', LS_DEVICE = 'otl:device-accounts', LS_LIST = 'otl:accounts-cache', LS_LOCAL = 'otl:local-accounts', LS_HISTORY = 'otl:device-logins', LS_TRIES = 'otl:password-tries';
   // where accounts live, as decided by db.js when the app starts: 'local' (this device), 'lan' (shop computer) or 'cloud' (online)
   function storeMode() { return root.OTLStore && root.OTLStore.mode ? root.OTLStore.mode() : (/^https?:$/.test(location.protocol) ? 'lan' : 'local'); }
   function serverOn() { return storeMode() !== 'local'; }
@@ -447,6 +447,14 @@
     return api(day ? 'api/backups/' + encodeURIComponent(day) : 'api/backup', { timeout: 30000, raw: true }, s.token);
   }
 
+  /** Calls that need a live online sign-in: change history, storage used, AI helpers. */
+  function online(path, opts) {
+    var s = session();
+    if (!s || !s.token || !isCloud()) return Promise.reject(error('err_need_online'));
+    return api('api/' + path, opts || {}, s.token);
+  }
+  function ai(job, body) { return online('ai/' + job, job === 'status' ? {} : { method: 'POST', body: body || {}, timeout: 60000 }); }
+
   function changePassword(current, next) {
     var s = session();
     if (!s) return Promise.reject(error('err_login'));
@@ -468,7 +476,53 @@
     });
   }
 
+  /**
+   * Is this really the signed-in person? Asked before all data is erased or replaced.
+   * With a server (online or shop computer) the server checks the password, never this device.
+   */
+  function verifyPassword(password) {
+    var s = session();
+    if (!s) return Promise.reject(error('err_session_ended'));
+    if (s.mode === 'local' || !serverOn()) {
+      var u = localStore().users.filter(function (x) { return x.id === s.user.id; })[0];
+      if (!u) return Promise.reject(error('err_not_found'));
+      var tries = readLS(LS_TRIES, null) || { n: 0, until: 0 };
+      if (tries.until > Date.now()) return Promise.reject(error('err_locked', { retryAfter: Math.ceil((tries.until - Date.now()) / 1000) }));
+      return pbkdf2(String(password || ''), u.salt, u.iter || ITER).then(function (h) {
+        if (h === u.hash) { writeLS(LS_TRIES, null); return true; }
+        tries.n++;
+        writeLS(LS_TRIES, { n: tries.n, until: tries.n >= 5 ? Date.now() + 60000 * (tries.n - 4) : 0 });
+        throw error('err_wrong_password');
+      });
+    }
+    if (!s.token) return Promise.reject(error('err_need_online'));
+    return api('api/auth/verify', { method: 'POST', body: { password: String(password || '') }, timeout: 40000 }, s.token).then(function () { return true; }, function (e) {
+      throw e.code === 'signin' ? error('err_session_ended') : e;
+    });
+  }
+
+  /** "Forgot password", step 1: a 6-digit code goes to the account's Gmail (online accounts only). */
+  function forgot(identifier) {
+    var id = C.normalizeIdentifier(identifier);
+    if (!id || id.type !== 'email') return Promise.reject(error('err_forgot_gmail'));
+    return api('api/auth/forgot', { method: 'POST', body: { identifier: id.value }, timeout: 40000 });
+  }
+  /** Step 2: the code and a new password. This device is then signed in, all others are signed out. */
+  function recover(form) {
+    if (String(form.password || '').length < 6) return Promise.reject(error('err_password_short'));
+    return api('api/auth/recover', { method: 'POST', body: { identifier: form.identifier, code: form.code, password: form.password }, timeout: 40000 }).then(function (j) {
+      memPassword = form.password;
+      var s = serverSession(j);
+      setSession(s);
+      addHistory({ userId: j.user.id, name: j.user.name, kind: 'login', mode: 'online' });
+      return rememberOnDevice(j.user, form.password, s.shop).then(function () { return s; });
+    });
+  }
+
   root.OTLAuth = {
+    verifyPassword: verifyPassword,
+    forgot: forgot,
+    recover: recover,
     session: session,
     serverStatus: serverStatus,
     signup: signup,
@@ -489,6 +543,9 @@
     deviceOnlyAccount: deviceOnlyAccount,
     deviceOnlyUsers: function () { return localStore().users.map(localPublic); },
     onlineBackups: onlineBackups,
-    onlineBackupFile: onlineBackupFile
+    onlineBackupFile: onlineBackupFile,
+    history: function () { return online('history'); },
+    storage: function () { return online('storage'); },
+    ai: ai
   };
 })(typeof self !== 'undefined' ? self : this);

@@ -88,6 +88,62 @@
     return -byDateAsc(a, b);
   }
 
+  /* ---------- speed: one pass over the records, then every customer, supplier and product is a quick look-up ---------- */
+
+  var indexes = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+  /**
+   * The app's own data copy (store snapshot, marked "frozen": it is replaced, never changed) is sorted once
+   * by customer, supplier and product. Lists with thousands of bills then open without delay.
+   * Any other data object is simply read from start to end every time.
+   */
+  function indexOf(data) {
+    if (!indexes || !data || !data.frozen) return null;
+    var ix = indexes.get(data);
+    if (ix) return ix;
+    ix = { docs: { customer: {}, supplier: {} }, pays: { customer: {}, supplier: {} }, flow: {} };
+    var add = function (map, key, rec) { if (key == null) return; (map[key] || (map[key] = [])).push(rec); };
+    var flowOf = function (id) { return ix.flow[id] || (ix.flow[id] = { purchased: 0, sold: 0, adjusted: 0, purchaseCost: 0 }); };
+    var i, j, list, its;
+    list = active(data.sales);
+    for (i = 0; i < list.length; i++) {
+      add(ix.docs.customer, list[i].customerId, list[i]);
+      its = list[i].items || [];
+      for (j = 0; j < its.length; j++) flowOf(its[j].productId).sold += toUnits(its[j].qty);
+    }
+    list = active(data.purchases);
+    for (i = 0; i < list.length; i++) {
+      add(ix.docs.supplier, list[i].supplierId, list[i]);
+      its = list[i].items || [];
+      for (j = 0; j < its.length; j++) {
+        var fl = flowOf(its[j].productId);
+        fl.purchased += toUnits(its[j].qty);
+        fl.purchaseCost += lineUnits(its[j].qty, its[j].rate);
+      }
+    }
+    list = active(data.payments);
+    for (i = 0; i < list.length; i++) if (ix.pays[list[i].partyType]) add(ix.pays[list[i].partyType], list[i].partyId, list[i]);
+    list = active(data.adjustments);
+    for (i = 0; i < list.length; i++) flowOf(list[i].productId).adjusted += toUnits(list[i].qty);
+    indexes.set(data, ix);
+    return ix;
+  }
+
+  /** This party's bills (sales of a customer, purchases from a supplier). */
+  function docsOf(data, kind, partyId) {
+    var ix = indexOf(data);
+    if (ix) return ix.docs[kind][partyId] || [];
+    var key = kind === 'supplier' ? 'supplierId' : 'customerId';
+    return active(kind === 'supplier' ? data.purchases : data.sales).filter(function (d) { return d[key] === partyId; });
+  }
+
+  /** This party's separate payments. */
+  function paysOf(data, kind, partyId) {
+    var ix = indexOf(data);
+    if (ix) return ix.pays[kind][partyId] || [];
+    return active(data.payments).filter(function (p) { return p.partyType === kind && p.partyId === partyId; });
+  }
+
   /* ---------- invoices (sales & purchases share the same shape) ---------- */
 
   /**
@@ -150,23 +206,29 @@
   function productStockUnits(product, data) {
     var id = product.id;
     var purchased = 0, sold = 0, adjusted = 0, purchaseCost = 0;
-    var purchases = active(data.purchases);
-    for (var i = 0; i < purchases.length; i++) {
-      var its = purchases[i].items || [];
-      for (var j = 0; j < its.length; j++) {
-        if (its[j].productId === id) {
-          purchased += toUnits(its[j].qty);
-          purchaseCost += lineUnits(its[j].qty, its[j].rate);
+    var ix = indexOf(data);
+    if (ix) {
+      var fl = ix.flow[id];
+      if (fl) { purchased = fl.purchased; sold = fl.sold; adjusted = fl.adjusted; purchaseCost = fl.purchaseCost; }
+    } else {
+      var purchases = active(data.purchases);
+      for (var i = 0; i < purchases.length; i++) {
+        var its = purchases[i].items || [];
+        for (var j = 0; j < its.length; j++) {
+          if (its[j].productId === id) {
+            purchased += toUnits(its[j].qty);
+            purchaseCost += lineUnits(its[j].qty, its[j].rate);
+          }
         }
       }
+      var sales = active(data.sales);
+      for (i = 0; i < sales.length; i++) {
+        var sits = sales[i].items || [];
+        for (j = 0; j < sits.length; j++) if (sits[j].productId === id) sold += toUnits(sits[j].qty);
+      }
+      var adj = active(data.adjustments);
+      for (i = 0; i < adj.length; i++) if (adj[i].productId === id) adjusted += toUnits(adj[i].qty);
     }
-    var sales = active(data.sales);
-    for (i = 0; i < sales.length; i++) {
-      var sits = sales[i].items || [];
-      for (j = 0; j < sits.length; j++) if (sits[j].productId === id) sold += toUnits(sits[j].qty);
-    }
-    var adj = active(data.adjustments);
-    for (i = 0; i < adj.length; i++) if (adj[i].productId === id) adjusted += toUnits(adj[i].qty);
     var opening = toUnits(product.openingStock);
     var current = opening + purchased - sold + adjusted;
     // weighted average purchase cost per unit (paisa); falls back to the product's buy rate
@@ -204,11 +266,9 @@
    * due = openingDue + totalBill - totalPaid   (negative = advance)
    */
   function partySummaryUnits(party, data, kind) {
-    var docs = active(kind === 'supplier' ? data.purchases : data.sales);
-    var key = kind === 'supplier' ? 'supplierId' : 'customerId';
+    var docs = docsOf(data, kind, party.id);
     var bill = 0, paidOnBills = 0, discount = 0, count = 0, lastDate = '';
     for (var i = 0; i < docs.length; i++) {
-      if (docs[i][key] !== party.id) continue;
       var t = invoiceUnits(docs[i]);
       bill += t.total;
       paidOnBills += t.paid;
@@ -217,13 +277,11 @@
       if (docs[i].date > lastDate) lastDate = docs[i].date;
     }
     var payments = 0, paymentCount = 0;
-    var pays = active(data.payments);
+    var pays = paysOf(data, kind, party.id);
     for (i = 0; i < pays.length; i++) {
-      if (pays[i].partyType === kind && pays[i].partyId === party.id) {
-        payments += toUnits(pays[i].amount);
-        paymentCount++;
-        if (pays[i].date > lastDate) lastDate = pays[i].date;
-      }
+      payments += toUnits(pays[i].amount);
+      paymentCount++;
+      if (pays[i].date > lastDate) lastDate = pays[i].date;
     }
     var opening = toUnits(party.openingDue);
     var paid = paidOnBills + payments;
@@ -255,21 +313,17 @@
    */
   function partyLedger(party, data, kind) {
     var rows = [];
-    var key = kind === 'supplier' ? 'supplierId' : 'customerId';
-    var docs = active(kind === 'supplier' ? data.purchases : data.sales);
+    var docs = docsOf(data, kind, party.id);
     for (var i = 0; i < docs.length; i++) {
-      if (docs[i][key] !== party.id) continue;
       var t = invoiceUnits(docs[i]);
       rows.push({ type: kind === 'supplier' ? 'purchase' : 'sale', date: docs[i].date, createdAt: docs[i].createdAt || 0,
         ref: docs[i].no || '', debitU: t.total, creditU: t.paid, doc: docs[i] });
     }
-    var pays = active(data.payments);
+    var pays = paysOf(data, kind, party.id);
     for (i = 0; i < pays.length; i++) {
       var p = pays[i];
-      if (p.partyType === kind && p.partyId === party.id) {
-        rows.push({ type: 'payment', date: p.date, createdAt: p.createdAt || 0, ref: p.no || '',
-          debitU: 0, creditU: toUnits(p.amount), doc: p });
-      }
+      rows.push({ type: 'payment', date: p.date, createdAt: p.createdAt || 0, ref: p.no || '',
+        debitU: 0, creditU: toUnits(p.amount), doc: p });
     }
     rows.sort(byDateAsc);
     var opening = toUnits(party.openingDue);
@@ -530,9 +584,7 @@
    * Buckets: opening (previous balance with no date), d0_30, d31_60, d61_90, d90 (days old).
    */
   function dueAging(party, data, kind, today) {
-    var key = kind === 'supplier' ? 'supplierId' : 'customerId';
-    var docs = active(kind === 'supplier' ? data.purchases : data.sales).filter(function (d) { return d[key] === party.id; });
-    docs.sort(byDateAsc);
+    var docs = docsOf(data, kind, party.id).slice().sort(byDateAsc);
     var debts = [];
     var credit = 0;
     var opening = toUnits(party.openingDue);
@@ -543,13 +595,11 @@
       if (t.balance > 0) debts.push({ type: kind === 'supplier' ? 'purchase' : 'sale', date: docs[i].date, doc: docs[i], totalU: t.total, paidU: t.paid, remainingU: t.balance });
       else credit += -t.balance; // paid more than this bill: the extra pays older bills
     }
-    var pays = active(data.payments);
+    var pays = paysOf(data, kind, party.id);
     var lastPayment = '';
     for (i = 0; i < pays.length; i++) {
-      if (pays[i].partyType === kind && pays[i].partyId === party.id) {
-        credit += toUnits(pays[i].amount);
-        if (pays[i].date > lastPayment) lastPayment = pays[i].date;
-      }
+      credit += toUnits(pays[i].amount);
+      if (pays[i].date > lastPayment) lastPayment = pays[i].date;
     }
     for (i = 0; i < docs.length; i++) {
       if (toUnits(docs[i].paid) > 0 && docs[i].date > lastPayment) lastPayment = docs[i].date;
@@ -598,6 +648,10 @@
     fromUnits: fromUnits,
     round2: round2,
     lineAmount: lineAmount,
+    lineUnits: lineUnits,
+    invoiceUnits: invoiceUnits,
+    docsOf: docsOf,
+    paysOf: paysOf,
     active: active,
     byDateAsc: byDateAsc,
     byDateDesc: byDateDesc,

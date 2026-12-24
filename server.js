@@ -20,6 +20,7 @@ const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
 const { createAccounts, AuthError } = require('./lib/accounts.js');
+const { policy } = require('./tools/csp.js');
 
 const COLLECTIONS = ['products', 'customers', 'suppliers', 'sales', 'purchases', 'payments', 'adjustments', 'settings'];
 const ID_RE = /^[A-Za-z0-9_-]{1,100}$/;
@@ -113,6 +114,13 @@ function createApp(options) {
     }
   }
 
+  /** A separate copy just before everything is erased or replaced; the newest 10 are kept. */
+  function safetyBackup() {
+    fs.writeFileSync(path.join(backupDir, 'before-erase-' + Date.now() + '.json'), JSON.stringify(db));
+    const files = fs.readdirSync(backupDir).filter((f) => /^before-erase-\d+\.json$/.test(f)).sort();
+    while (files.length > 10) fs.unlinkSync(path.join(backupDir, files.shift()));
+  }
+
   function scheduleSave() {
     dirty = true;
     clearTimeout(saveTimer);
@@ -134,18 +142,41 @@ function createApp(options) {
       typeof rec.updatedAt === 'number' && isFinite(rec.updatedAt);
   }
 
+  /**
+   * Deleting single entries is free; more than 30 in an hour need the account password first (POST /api/auth/verify).
+   * user id -> { n: deleted so far, until: when counting starts again, ok: until when the password check counts }
+   */
+  const wipes = new Map();
+  function wipeEntry(userId) {
+    let w = wipes.get(userId);
+    if (!w) wipes.set(userId, w = { n: 0, until: 0, ok: 0 });
+    if (Date.now() > w.until) { w.n = 0; w.until = Date.now() + 3600 * 1000; }
+    return w;
+  }
+  function isWipe(ch) {
+    const cur = ch && validRecord(ch.col, ch.rec) && ch.rec.deleted ? db.collections[ch.col][ch.rec.id] : null;
+    return !!cur && !cur.deleted && !cur.demo && ch.rec.updatedAt > cur.updatedAt;
+  }
+
   /** Apply client changes (last-write-wins by updatedAt) and return server changes since `sinceRev`. */
   function sync(body, user) {
     const sinceRev = Number(body.sinceRev) || 0;
     const changes = Array.isArray(body.changes) ? body.changes : [];
-    const stale = [];
+    const stale = [], refused = [];
     let accepted = 0, rejected = 0, invalid = 0;
+    const gone = changes.filter(isWipe).length, w = gone && user ? wipeEntry(user.id) : null;
+    const locked = !!w && w.ok < Date.now() && w.n + gone > 30;
+    if (w && !locked) w.n += gone;
 
     for (const ch of changes) {
       if (!ch || !validRecord(ch.col, ch.rec)) { invalid++; continue; }
       const coll = db.collections[ch.col];
       const existing = coll[ch.rec.id];
-      if (!existing || ch.rec.updatedAt > existing.updatedAt) {
+      if (locked && isWipe(ch)) {
+        // put back as it was; one step newer than the delete, so every device takes it again
+        coll[ch.rec.id] = Object.assign({}, existing, { updatedAt: ch.rec.updatedAt + 1, _rev: ++db.rev });
+        refused.push({ col: ch.col, id: ch.rec.id });
+      } else if (!existing || ch.rec.updatedAt > existing.updatedAt) {
         const rec = Object.assign({}, ch.rec);
         // who entered it: the device stamps the account that made the change; fill in if missing
         if (user) {
@@ -163,7 +194,7 @@ function createApp(options) {
       }
       // equal updatedAt = same version, nothing to do
     }
-    if (accepted) {
+    if (accepted || refused.length) {
       scheduleSave();
       broadcast();
     }
@@ -176,7 +207,7 @@ function createApp(options) {
       for (const id in coll) if (coll[id]._rev > from) out.push({ col, rec: coll[id] });
     }
     for (const s of stale) if (!(s.rec._rev > from)) out.push(s);
-    return { ok: true, dbId: db.dbId, rev: db.rev, reset, accepted, rejected, invalid, changes: out };
+    return { ok: true, dbId: db.dbId, rev: db.rev, reset, accepted, rejected, invalid, refused, changes: out };
   }
 
   /* ---------------- live events (SSE) ---------------- */
@@ -281,6 +312,7 @@ function createApp(options) {
       'X-Frame-Options': 'SAMEORIGIN'
     };
     if (path.basename(file) === 'sw.js') headers['Service-Worker-Allowed'] = '/';
+    if (path.extname(file) === '.html') headers['Content-Security-Policy'] = policy('') + "; frame-ancestors 'self'";
     if (req.headers['if-none-match'] === etag) {
       res.writeHead(304, headers);
       return res.end();
@@ -295,7 +327,7 @@ function createApp(options) {
     try {
       if (url.pathname.startsWith('/api/')) {
         if (url.pathname === '/api/health') {
-          return send(res, 200, { ok: true, app: 'Our Trade Link', time: Date.now(), auth: !!accessKey, authorized: authorized(req, url), accounts: accounts.count() > 0 });
+          return send(res, 200, { ok: true, app: 'Our Trade Link', time: Date.now(), auth: !!accessKey, authorized: authorized(req, url), accounts: accounts.count() > 0, lan: isLoopback(req) ? wifiAddresses(server) : undefined });
         }
         if (!authorized(req, url)) return send(res, 401, { ok: false, error: 'unauthorized' });
 
@@ -321,6 +353,12 @@ function createApp(options) {
         if (url.pathname === '/api/auth/me' && req.method === 'GET') return send(res, 200, Object.assign({ ok: true }, accounts.me(auth)));
         if (url.pathname === '/api/auth/password' && req.method === 'POST') {
           return send(res, 200, Object.assign({ ok: true }, accounts.changePassword(auth, await jsonBody(req))));
+        }
+        if (url.pathname === '/api/auth/verify' && req.method === 'POST') {
+          const v = accounts.verify(auth, await jsonBody(req));
+          safetyBackup(); // no copy, no erase: an error here stops it
+          wipeEntry(auth.user.id).ok = Date.now() + 2 * 3600 * 1000;
+          return send(res, 200, Object.assign({ ok: true }, v));
         }
         if (url.pathname === '/api/accounts' && req.method === 'GET') return send(res, 200, Object.assign({ ok: true }, accounts.list(auth)));
         if (url.pathname === '/api/accounts/disable' && req.method === 'POST') {
@@ -386,6 +424,23 @@ function lanAddresses() {
     for (const a of ifs[name] || []) if (a.family === 'IPv4' && !a.internal) out.push(a.address);
   }
   return out;
+}
+
+/** Is the page open on this computer itself? Only then is the computer's Wi-Fi address told (for the QR code). */
+function isLoopback(req) { return /^(::1|127\.|::ffff:127\.)/.test(req.socket.remoteAddress || ''); }
+
+/** Addresses a phone on the shop Wi-Fi can open: real network cards only, the usual home and shop ranges first. */
+function wifiAddresses(server) {
+  const at = server.address();
+  if (at && /^(127\.|::1)/.test(at.address)) return [];
+  const rank = (ip) => (/^192\.168\./.test(ip) ? 0 : /^10\./.test(ip) ? 1 : /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ? 2 : 3);
+  const ifs = os.networkInterfaces();
+  const out = [];
+  for (const name in ifs) {
+    if (/vethernet|virtual|vmware|vbox|docker|wsl|hyper-v|tailscale|zerotier|loopback/i.test(name)) continue;
+    for (const a of ifs[name] || []) if (a.family === 'IPv4' && !a.internal && !/^169\.254\./.test(a.address)) out.push(a.address);
+  }
+  return out.sort((a, b) => rank(a) - rank(b));
 }
 
 function cliArg(name) {

@@ -52,6 +52,11 @@ test('website copy: online versions point at the online database', () => {
       assert.strictEqual(r.api, meta);
       const html = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
       assert.ok(html.includes('<meta name="otl-server" content="' + meta + '">'), api);
+      // page rule: only own files run, and data goes only to the online database
+      const rule = /http-equiv="Content-Security-Policy" content="([^"]+)"/.exec(html)[1];
+      assert.ok(rule.includes("script-src 'self';"), 'no code from anywhere else');
+      assert.ok(rule.includes("connect-src 'self'" + (meta === 'cloud' ? '' : ' ' + meta) + ';'), rule);
+      assert.ok(!/<script>|\son\w+=/.test(html), 'no code inside the page itself');
     } finally {
       fs.rmSync(out, { recursive: true, force: true });
     }

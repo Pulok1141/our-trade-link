@@ -18,6 +18,11 @@ A live, multi-device shop manager for a cement and building materials shop. It w
 - **Dates:** today's date is filled in automatically; change it any time (calendar, or the **Today** / **Yesterday** buttons).
 - **Admin accounts:** sign up with a **Gmail address or mobile number**, sign in, log out. Every entry records which account made it.
 - **Search** any customer by name or phone from the top bar (press `/`).
+- **Smart Assistant (AI):** ask about the shop in English or বাংলা, enter a sale by typing or speaking one sentence, read a supplier's bill from a photo, get advice, and have reminder messages written. The basic answers work offline; several online AI models can be switched on (section 8).
+- **Profit & Reports:** profit by day, product and customer, what to buy next, daily cash closing, unusual entries, Excel (.xlsx) export.
+- **Mobile banking:** bKash, Nagad, Rocket and Upay, with your own numbers, transaction IDs, a check for payments entered twice, and entry from the payment SMS.
+- **Deliveries, credit limits, due reminders, small (thermal) receipts, barcode labels and scanning.**
+- **Safety:** an account QR code for your other devices, "Forgot password?" with a code sent to your Gmail, and the account password before everything can be erased.
 - **Everything is editable:** every amount, quantity, rate, price, unit, customer and supplier. Stock and dues are recalculated from the transactions every time, so they never drift.
 
 ---
@@ -83,8 +88,26 @@ The same app is live, free, at three addresses:
 - **Create account** makes a **new shop** with you as the **owner**. Do this once, on any device; then just **Sign in** on your other devices.
 - **Staff** do not create accounts. The owner adds them in **Admin Accounts → Add a staff account** (name, Gmail or mobile, password). They sign in on any device and work in the same shop. If a phone is lost or someone leaves, **Turn off** signs that account out of every device at once; **Reset password** gives a temporary password.
 - **Every shop is private**: one shop's accounts can never see another shop's data. Passwords are stored only as salted scrypt hashes; sign-ins use random keys that are stored only as hashes and last 120 days. After 5 wrong passwords an account waits 15 minutes, and repeated attempts from one network are slowed down.
-- **Your data is kept in several places**: the online database, every signed-in device, and a **nightly online backup** kept for 7 days. The owner can download any of them in **Settings → Nightly online backups**, plus **Download the online copy now** at any time. **Settings → Download backup** still saves a file on the device.
+- **Your data is kept in several places**: the online database, every signed-in device, and a **nightly online backup** (the last 7 days, then weekly and monthly copies). The owner can download any of them in **Settings → Nightly online backups**, plus **Download the online copy now** at any time. **Settings → Download backup** still saves a file on the device.
 - **Data from device-only mode is not lost.** The first time you sign in online on a device that was used in device-only mode, the app offers to create your online account with the same details and then to **add this device's earlier data** to your online shop. (You can also do it later in **Settings**.)
+
+- **Connect another device with the QR code.** Account menu → **My QR code** (or **Admin Accounts**). Scan it with the other phone's camera: the website opens with the account filled in. **The password is never in the code** and must still be typed.
+- **Profile picture.** On **Admin Accounts**, press your picture (or your initials), choose a photo, move and zoom it, **Save**. It is made small on the device and appears on your other devices.
+- **Forgot password?** On the sign-in page press **Forgot password?**, enter your Gmail, then type the 6-digit code from the mail and a new password. A code works once, for 10 minutes, and for 5 tries. All other devices are signed out. This needs the one-time Gmail setup below. Staff accounts with a mobile number: the owner gives a new password on **Admin Accounts**.
+- **Nobody can wipe the shop without the password.** **Erase all data** and **Restore from backup** ask for the account password first, and online only the owner can do them. The server checks it too: if more than 30 entries are deleted within an hour without the password, it puts them back and asks. Before an erase a copy is kept (**Before erasing**, in the online backups), a backup file is saved on the device, and there is an **Undo** button. Editing and deleting single entries works as always.
+
+#### Gmail codes for "Forgot password?" (one-time setup, free)
+
+The codes are sent from your own Gmail. Until this is set up, the app says that codes are not switched on yet; everything else works.
+
+1. The Gmail account that will send the codes needs **2-Step Verification** (Google Account → Security).
+2. Open https://myaccount.google.com/apppasswords, type a name such as `Our Trade Link`, press **Create**, and copy the 16 letters. This is an *app password*: it is not your normal Gmail password, and you can delete it at any time.
+3. In Vercel open the project **our-trade-link** → **Settings → Environment Variables** and add two settings for **Production**, both marked **Sensitive**:
+   - `OTL_MAIL_USER` = that Gmail address
+   - `OTL_MAIL_PASSWORD` = the 16 letters
+4. **Deployments** → the newest one → **⋯** → **Redeploy**. Then try **Forgot password?** with your own account.
+
+Never write the app password in the code, in a chat or on GitHub.
 
 #### Online database (one-time setup, free)
 
@@ -134,7 +157,7 @@ The first time the app opens, it asks you to **create the owner account** (the m
 - **Owner tools (Admin Accounts):** turn an account off or on, reset a staff password (gives a temporary password). Everyone can change their own password from the account menu.
 - **Passwords are never stored as text.** The server keeps only a salted scrypt hash in `data\accounts.json`, separate from the shop data.
 
-**Owner forgot the password?** On the shop PC, open a terminal in this folder and run:
+**Owner forgot the password?** Online: use **Forgot password?** on the sign-in page (section 1). For the shop computer's own accounts: on the shop PC, open a terminal in this folder and run:
 
 ```powershell
 node tools/reset-password.js 01712345678
@@ -184,7 +207,8 @@ The app keeps a full copy of the data **on every device** (IndexedDB). Every sav
 - Before every write, the previous copy is kept as `data\db.json.bak`.
 - A daily snapshot goes to `data\backups\db-YYYY-MM-DD.json` (the last 30 days are kept).
 - **Settings → Download backup** saves a full `.json` backup from any device. **Restore from backup** loads one back. Copy a backup to a pen drive or Google Drive regularly.
-- **Settings → Erase all data** wipes everything; you must type `ERASE` to confirm.
+- **Settings → Erase all data** wipes everything and asks for your account password first. A copy is kept before it (`data\backups\before-erase-….json` on the shop computer, **Before erasing** in the online backups).
+- **Room for years:** the free online database holds 256 MB, roughly 299,000 entries for one shop. Old backups are compressed. **Settings** shows how much is used.
 - The `data` folder is private shop information. It is listed in `.gitignore` so it is never uploaded to GitHub.
 
 ---
@@ -203,7 +227,16 @@ The app keeps a full copy of the data **on every device** (IndexedDB). Every sav
 | Change prices or units, add products | **Products & Prices** |
 | Correct a mistake | Open the invoice → **Edit** (stock and dues update) or **Delete** (with Undo) |
 | See everything | **Transactions**: filter by type or date, search, export to CSV (opens in Excel) |
-| Staff accounts, sign-in history | **Admin Accounts** |
+| Ask, speak or photograph instead of typing | **Smart Assistant** |
+| Profit, what to buy, close the day, find mistakes | **Profit & Reports** |
+| Track deliveries, print a delivery slip | **Deliveries** |
+| Remind customers about dues (WhatsApp, SMS) | **Due Reminders** |
+| Collect by bKash, Nagad, Rocket or Upay | **Receive payment** → the method. Save your numbers once in **Settings → Mobile banking numbers** |
+| Use a payment SMS | **Due Reminders → Add from payment SMS**: paste it; amount, number and transaction ID are filled in |
+| Limit how much a customer may owe | Customer → **Edit** → **Credit limit**; the sale form warns above it |
+| Small receipt | Open the invoice → **Small receipt** (58 mm or 80 mm printer) |
+| Barcodes | **Products & Prices** → code and labels; **Scan** in the sale form (camera, or a USB / Bluetooth reader) |
+| Staff accounts, sign-in history, QR codes, pictures | **Admin Accounts** |
 | Help | **Help & Helpline**: call 01642351582, install steps, quick guide |
 
 Payments are counted against the **oldest unpaid bills first**, which is how the Due List knows how old each due is.
@@ -235,13 +268,35 @@ These figures are checked by the automated tests.
 
 ---
 
-## 8. Tests
+## 8. Smart Assistant and the online AI
+
+**Works at once, free and offline:** the built-in assistant calculates its answers on the device (sales, dues, profit, stock, what to buy, unusual entries) and understands a sentence such as *"sold 20 bags cement to Karim at 520, received 5000"*. You always see the entry and press **Save** yourself.
+
+**Several online AI models** can be added on top. They are reached through one service, the Vercel AI Gateway, so there is one bill and no key in the app. Each job uses the model that suits it, and if one does not answer, the next takes over:
+
+| Job | First choice | Then |
+|---|---|---|
+| Questions about the shop, writing messages | Claude Haiku 5.5 | Gemini 2.5 Flash, GPT-5.4 nano |
+| Turning a sentence into an entry | GPT-6 Luna | Gemini 2.5 Flash, GPT-5.4 nano |
+| Reading a supplier's bill from a photo | Gemini 3.8 Flash **and** Claude Sonnet 5.6; where they differ, the line is marked for you to check | Gemini 2.5 Flash, GPT-5.2 |
+| Business advice | Claude Opus 5.6 | GPT-5.2, Gemini 2.5 Flash |
+
+- **Off until the owner turns it on** (**Settings → Online AI helpers**). Only what a question needs is sent, and the models are asked not to train on it.
+- The AI never saves anything by itself; a person checks and presses **Save**.
+- Limits against surprise costs: 8 questions a minute per person, 80 a day per shop, 600 a day in total.
+- **To switch it on:** in your Vercel account open **AI Gateway** and add a payment method (Vercel gives a small free monthly credit; use above it costs money). Then turn it on in the app's Settings.
+
+**About mobile banking:** the app shows your own bKash / Nagad / Rocket / Upay number and the exact steps, and records the payment with its transaction ID. The money goes straight to your wallet. Payments that confirm themselves automatically need a **merchant account** with each company; the app has no access to your wallets.
+
+---
+
+## 9. Tests
 
 ```powershell
 npm test
 ```
 
-64 automated tests cover:
+100 automated tests cover:
 
 - **Calculations** (`tests/calc.test.js`): stock per product (including Rod in kg with decimals), weighted average cost, every invoice total, discounts and transport, customer and supplier dues and advances, due ageing (oldest bills paid first), ledgers with running balance, dashboard totals, daily chart, search ranking, invoice numbering, validation, Gmail / mobile number clean-up, Bangla-digit input, money rounding (all money is computed in whole paisa, so ৳ totals never drift).
 - **Accounts** (`tests/auth.test.js`): owner sign-up, staff sign-up with no code, sign-in by Gmail or mobile, wrong password and lock-out, log out, sessions, turning accounts off, password reset and change, every entry stamped with its account.
@@ -251,6 +306,9 @@ npm test
 - **Translation** (`tests/i18n.test.js`): every English text has a Bangla translation, and every word used in the app exists in both languages.
 - **Website build** (`tests/build-static.test.js`): the online copy is in device-only mode, every app file carries the release stamp, all other files are copied unchanged, and your own `public/` folder is never touched.
 - **Online accounts and sync** (`tests/cloud.test.js`, with a pretend database): a new account makes a private shop; sign-in from several devices; newest change wins; quiet checks cost one database command; one shop can never read or write another; staff added, turned off (signed out everywhere) and reset by the owner only; password change ends other sign-ins; wrong-password lockout and slowing repeated attempts; large shops sent in pages with Bangla text intact; bad input refused; only the two websites may call it; nightly backups kept 7 days.
+- **Password safety** (`tests/recover.test.js`): "Forgot password?" codes (right, wrong, late, used twice, too many), the mail sender, the password before everything is erased, and mass deletes put back by the server.
+- **Reports, payments, codes and Excel** (`tests/insights.test.js`): profit, restocking, cash closing, unusual entries, payment SMS, QR codes and barcodes, .xlsx files.
+- **Online AI rules** (`tests/cloud.test.js`): off until the owner turns it on, limits, and the next model taking over.
 - **All scripts parse** (`tests/syntax.test.js`): a typo in any app or API file fails the tests before it can be published.
 - **Vercel publishing** (`tests/deploy-vercel.test.js`): with no key it changes nothing; it publishes the exact commit from this repository, waits for the build and checks the live site; build failures, a missing project or a refused key are reported, and the key never appears in an address or a message.
 
@@ -266,7 +324,8 @@ tools/reset-password.js    owner password recovery (run on the shop PC)
 tools/make-icons.js        regenerates the app icons and otl.ico (npm run icons)
 tools/build-static.js      makes the website copy in dist/ for GitHub Pages and Vercel (npm run build)
 tools/cloud-dev.js         the online version on this computer with a pretend database (npm run cloud-dev)
-api/cloud.js               the online API on Vercel (accounts, sync, nightly backups), using api/_lib/*
+tools/csp.js               page rule: only the app's own files may run, data goes only to its own server
+api/cloud.js               the online API on Vercel (accounts, sync, backups, AI, Gmail codes), using api/_lib/*
 tools/deploy-vercel.js     publishes each new version on Vercel (run by GitHub after the tests pass)
 public/index.html          app shell
 public/js/calc.js          calculation engine (stock, dues, ageing, totals): pure, tested
@@ -275,7 +334,11 @@ public/js/auth.js          sign-in on the device (online and offline)
 public/js/i18n.js          English / বাংলা dictionary
 public/js/ui.js            formatting, icons, logo, dialogs, print
 public/js/invoice-export.js  invoice PDF / PNG download
-public/js/app.js           all screens
+public/js/insights.js      profit, restocking, closing, unusual entries, offline assistant: pure, tested
+public/js/                 assistant, reports, ops (deliveries), pay, connect (QR), profile, history: the newer pages
+public/js/xlsx.js, codes.js  Excel files, QR codes and barcodes (no outside library)
+public/js/motion.js        smooth animations (off when the device asks for less motion)
+public/js/app.js           the main screens
 public/css/styles.css      red / white / black theme, dark + light, mobile, print
 public/sw.js               service worker (offline app)
 tests/                     automated tests (npm test)
@@ -297,6 +360,14 @@ data/                      your shop data and accounts (created on first start, 
 **অ্যাকাউন্ট:** প্রথমবার খুললে **মালিকের অ্যাকাউন্ট** তৈরি করুন (জিমেইল বা মোবাইল নম্বর ও পাসওয়ার্ড দিয়ে)। কর্মচারীরা প্রথম পাতার **অ্যাকাউন্ট খুলুন** থেকে নিজের নাম, জিমেইল/মোবাইল ও পাসওয়ার্ড দিয়ে অ্যাকাউন্ট খুলবেন, **কোনো কোড লাগবে না**। মালিক **অ্যাডমিন অ্যাকাউন্ট** পেজে সব অ্যাকাউন্ট দেখতে পান এবং অচেনা যেকোনো অ্যাকাউন্ট বন্ধ করতে পারেন। উপরের ডান কোণের অ্যাকাউন্ট বোতাম থেকে **লগ আউট** করুন। লগ আউট করলেও দোকানের সব তথ্য সংরক্ষিত থাকে; আবার সাইন ইন করলে সব আগের মতো পাবেন। কে কখন সাইন ইন করেছেন এবং কোন হিসাব কে লিখেছেন, সব **অ্যাডমিন অ্যাকাউন্ট** পেজে দেখা যায়। মালিক পাসওয়ার্ড ভুলে গেলে দোকানের কম্পিউটারে `node tools/reset-password.js <জিমেইল বা মোবাইল>` চালান।
 
 **অনলাইন ওয়েবসাইট (বিনামূল্যে, যেকোনো জায়গা থেকে):** https://our-trade-link.vercel.app/ (মূল ঠিকানা), https://pulok1141.github.io/our-trade-link/ এবং https://ourtradelink.vercel.app/ — যেকোনো মোবাইল বা কম্পিউটারের ব্রাউজারে খোলা ও ইনস্টল করা যায়, ইন্টারনেট ছাড়াও চলে। তিনটি ঠিকানাই একই অনলাইন ডেটাবেস ব্যবহার করে: একবার **অ্যাকাউন্ট খুলুন** (আপনি দোকানের মালিক হবেন), তারপর যেকোনো ফোন বা কম্পিউটারে জিমেইল বা মোবাইল নম্বর দিয়ে **সাইন ইন** করলেই একই তথ্য দেখা যাবে। কর্মীদের অ্যাকাউন্ট মালিক **অ্যাডমিন অ্যাকাউন্ট → কর্মীর অ্যাকাউন্ট যোগ করুন** থেকে খোলেন। প্রতিটি ডিভাইসেও পুরো তথ্য থাকে, তাই ইন্টারনেট ছাড়াও কাজ চলে এবং ইন্টারনেট ফিরলে নিজে থেকেই অনলাইনে সংরক্ষিত হয়। প্রতি রাতে অনলাইনে একটি ব্যাকআপ তৈরি হয় এবং ৭ দিন রাখা হয়।
+
+**নতুন সুবিধা:** **স্মার্ট সহকারী** (প্রশ্ন করুন, মুখে বলে বা এক লাইনে বিক্রি লিখুন, বিলের ছবি থেকে ক্রয় নিন), **লাভ ও রিপোর্ট** (লাভ, কী কিনতে হবে, দিনের হিসাব বন্ধ, Excel), **ডেলিভারি**, **বাকির তাগাদা**, বিকাশ/নগদ/রকেট/উপায়, ছোট রসিদ, বারকোড ও বাকির সীমা।
+
+**অন্য ডিভাইসে যুক্ত করা:** অ্যাকাউন্ট মেনু থেকে নিজের **QR কোড** খুলুন। অন্য ফোনের ক্যামেরায় স্ক্যান করুন, তারপর পাসওয়ার্ড দিন। কোডে পাসওয়ার্ড থাকে না।
+
+**পাসওয়ার্ড ভুলে গেলে:** সাইন-ইন পাতায় **পাসওয়ার্ড ভুলে গেছেন?** চাপুন, জিমেইল লিখুন, মেইলে পাওয়া ৬ সংখ্যার কোড ও নতুন পাসওয়ার্ড দিন। (আগে একবার Vercel-এ জিমেইলের "App password" বসাতে হবে; নিয়ম উপরে ইংরেজি অংশে আছে।)
+
+**নিরাপত্তা:** সব ডেটা মোছা বা ব্যাকআপ থেকে ফেরানোর আগে অ্যাকাউন্টের পাসওয়ার্ড লাগে। পাসওয়ার্ড ছাড়া একসাথে অনেক এন্ট্রি মুছলে সার্ভার সেগুলো ফিরিয়ে আনে।
 
 **ভাষা ও থিম:** উপরের 🌐 বোতামে English / বাংলা, ☀/🌙 বোতামে লাইট / ডার্ক মোড।
 

@@ -161,7 +161,16 @@
     concrete: '<path d="M3 21h18"/><rect x="4" y="11" width="7" height="10" rx="1"/><rect x="13" y="6" width="7" height="15" rx="1"/><path d="M7 15h1M16 10h1M16 14h1M16 18h1"/>',
     redsand: '<path d="M2 20h20"/><path d="M3 20c1.5-6 4.8-10 9-10s7.5 4 9 10"/><path d="M8 16h.01M12 14h.01M16 16h.01M12 18h.01"/>',
     rod: '<path d="M3 17 17 3"/><path d="M7 21 21 7"/><path d="M3 21l1.5-1.5M19.5 4.5 21 3"/><path d="M6 14l1 1M9 11l1 1M12 8l1 1M10 18l1 1M13 15l1 1M16 12l1 1"/>',
-    other: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>'
+    other: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="M3 8l9 5 9-5M12 13v8"/>',
+    send: '<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>',
+    bell: '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>',
+    qr: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14h1M14 20h1M18 18h3v3h-3z"/>',
+    barcode: '<path d="M3 5v14M7 5v14M10 5v14M14 5v14M17 5v14M21 5v14"/>',
+    camera: '<path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/>',
+    truck: '<path d="M1 4h13v12H1z"/><path d="M14 9h4l4 4v3h-8z"/><circle cx="5.5" cy="18.5" r="2"/><circle cx="17.5" cy="18.5" r="2"/><path d="M4 8h6M4 11h4"/>',
+    spark: '<path d="M12 3l1.9 5.6a2 2 0 0 0 1.3 1.3L21 12l-5.8 2.1a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.6a2 2 0 0 0-1.3-1.3L3 12l5.8-2.1a2 2 0 0 0 1.3-1.3z"/><path d="M19 3v4M17 5h4"/>',
+    mic: '<rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8"/>',
+    excel: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="m9 12 6 6M15 12l-6 6"/>'
   };
 
   function icon(name, cls) {
@@ -267,19 +276,14 @@
       modal({
         title: opts.title || t('confirm_title'),
         size: 'sm',
-        body: '<p class="confirm-msg"></p>' + (opts.typeToConfirm ? '<input class="input" data-type-confirm autocomplete="off" placeholder="' + esc(opts.typeToConfirm) + '">' : ''),
+        body: '<p class="confirm-msg"></p>',
         footer: '<button type="button" class="btn btn-ghost" data-close>' + esc(opts.cancelText || t('cancel')) + '</button>' +
           '<button type="button" class="btn ' + (opts.danger ? 'btn-danger' : 'btn-primary') + '" data-ok>' + esc(opts.okText || t('confirm')) + '</button>',
         onMount: function (el, close) {
           el.querySelector('.confirm-msg').textContent = message;
           var ok = el.querySelector('[data-ok]');
-          var typed = el.querySelector('[data-type-confirm]');
-          if (typed) {
-            ok.disabled = true;
-            typed.addEventListener('input', function () { ok.disabled = typed.value.trim() !== opts.typeToConfirm; });
-          }
           ok.addEventListener('click', function () { answered = true; close(true); });
-          setTimeout(function () { (typed || ok).focus(); }, 80);
+          setTimeout(function () { ok.focus(); }, 80);
         },
         onClose: function () { resolve(answered); }
       });
@@ -288,9 +292,10 @@
 
   /* ---------------- print ---------------- */
 
-  function printHtml(html) {
+  /** pageCss: another paper size, e.g. '@page{size:80mm 120mm;margin:0}' for a small receipt (A4 otherwise). */
+  function printHtml(html, pageCss) {
     var rootEl = document.getElementById('print-root');
-    rootEl.innerHTML = html;
+    rootEl.innerHTML = (pageCss ? '<style media="print">' + pageCss + '</style>' : '') + html;
     document.body.classList.add('print-mode');
     var done = function () {
       document.body.classList.remove('print-mode');

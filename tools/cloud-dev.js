@@ -19,6 +19,7 @@ const { createCloud } = require('../api/_lib/cloud.js');
 const { createUpstash } = require('../api/_lib/upstash.js');
 const { createMemoryRedis } = require('../api/_lib/memory-redis.js');
 const { createHandler } = require('../api/_lib/http.js');
+const { createAi } = require('../api/_lib/ai.js');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -39,11 +40,18 @@ function start(opts) {
   const site = build(path.join(work, 'site'), release, 'cloud').out;
   const pages = build(path.join(work, 'pages'), release, 'http://localhost:' + port + '/').out;
 
-  const mem = createMemoryRedis({ token: 'dev' });
-  const cloud = createCloud({ redis: createUpstash({ url: 'https://memory.local', token: 'dev', fetch: mem.fetch }), log: opts.quiet ? () => {} : (...a) => console.log(...a) });
+  const mem = opts.mem || createMemoryRedis({ token: 'dev' });
+  // pretend Gmail: nothing is sent, the mails can be read at /__dev/mail
+  const mails = [];
+  const mail = opts.mail !== undefined ? opts.mail : {
+    sendCode: async (m) => { mails.push(m); if (!opts.quiet) console.log('  pretend mail to ' + m.to + ': code ' + m.code); },
+    sendChanged: async (m) => { mails.push(Object.assign({ changed: true }, m)); }
+  };
+  const cloud = createCloud({ mail, redis: createUpstash({ url: 'https://memory.local', token: 'dev', fetch: mem.fetch }), ai: opts.ai || createAi({ fetch: require('./fake-ai.js').fetch }), log: opts.quiet ? () => {} : (...a) => console.log(...a) });
   let dbOn = !opts.noDb;
   const api = createHandler({
     getCloud: () => (dbOn ? cloud : null),
+    aiKey: 'pretend', // answers come from tools/fake-ai.js: no real AI is asked, nothing leaves this computer
     origins: ['http://localhost:' + pagesPort, 'http://127.0.0.1:' + pagesPort]
   });
 
@@ -74,6 +82,7 @@ function start(opts) {
       res.writeHead(200, { 'Content-Type': 'application/json' });
       return res.end(JSON.stringify({ on: dbOn, keys: mem.keys().length, commands: mem.commandCount() }));
     }
+    if (url.pathname === '/__dev/mail') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(JSON.stringify(mails)); }
     if (url.pathname.startsWith('/api/')) return api(req, res).catch((e) => { res.writeHead(500); res.end(String(e)); });
     serveStatic(site, req, res);
   });
@@ -82,7 +91,7 @@ function start(opts) {
   return new Promise((resolve) => {
     main.listen(port, '127.0.0.1', () => pagesServer.listen(pagesPort, '127.0.0.1', () => {
       resolve({
-        port, pagesPort, mem, work,
+        port, pagesPort, mem, work, mails,
         setDb: (on) => { dbOn = !!on; },
         close: () => Promise.all([new Promise((r) => main.close(r)), new Promise((r) => pagesServer.close(r))])
       });

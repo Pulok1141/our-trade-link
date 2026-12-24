@@ -8,6 +8,8 @@
 const { createCloud } = require('./_lib/cloud.js');
 const { createUpstash } = require('./_lib/upstash.js');
 const { createHandler } = require('./_lib/http.js');
+const { createAi } = require('./_lib/ai.js');
+const { createMailer } = require('./_lib/mail.js');
 
 let cloud;
 
@@ -25,13 +27,14 @@ function getCloud() {
     const m = /^rediss?:\/\/[^:]*:([^@]+)@([^:/]+)/.exec(env('KV_URL', 'REDIS_URL'));
     if (m && /\.upstash\.io$/.test(m[2])) { url = 'https://' + m[2]; token = decodeURIComponent(m[1]); }
   }
-  cloud = url && token ? createCloud({ redis: createUpstash({ url, token }), log: (...a) => console.log(...a) }) : null;
+  cloud = url && token ? createCloud({ redis: createUpstash({ url, token }), ai: createAi({ log: (...a) => console.log(...a) }), mail: createMailer({ user: env('OTL_MAIL_USER'), pass: env('OTL_MAIL_PASSWORD') }), log: (...a) => console.log(...a) }) : null;
   return cloud;
 }
 
 const handler = createHandler({
   getCloud,
   origins: env('OTL_ALLOWED_ORIGINS').split(',').map((s) => s.trim()).filter(Boolean),
+  aiKey: env('AI_GATEWAY_API_KEY'), // not needed on Vercel, where the project signs in to the AI gateway by itself
   cronSecret: env('CRON_SECRET')
 });
 

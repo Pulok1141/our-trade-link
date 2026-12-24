@@ -5,6 +5,7 @@
  *      none                device-only: everything is saved in each browser (the default)
  *      cloud               the online database behind this same address (the Vercel website)
  *      https://address/    the online database at another address (the GitHub Pages copy uses the Vercel one)
+ *  - adds the page rule from tools/csp.js: only the app's own files may run, and data goes only to the online database
  *  - stamps this release on the app files, so a browser never mixes old and new files after an update
  * Your own public/ folder is not changed, so the shop server keeps working as before.
  *
@@ -17,6 +18,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
+const { policy } = require('./csp.js');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -49,7 +51,7 @@ function build(outDir, release, api) {
   let html = fs.readFileSync(file, 'utf8');
   const auto = '<meta name="otl-server" content="auto">';
   if (!html.includes(auto)) throw new Error('index.html: the otl-server setting was not found');
-  html = html.replace(auto, '<meta name="otl-server" content="' + setting + '">');
+  html = html.replace(auto, '<meta name="otl-server" content="' + setting + '">\n  <meta http-equiv="Content-Security-Policy" content="' + policy(/^http/.test(setting) ? setting : '') + '">');
   const stamped = (html.match(/\?v=dev/g) || []).length;
   if (!stamped) throw new Error('index.html: no ?v=dev file links were found');
   html = html.replace(/\?v=dev/g, '?v=' + release);

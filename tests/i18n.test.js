@@ -6,7 +6,8 @@ const fs = require('fs');
 const path = require('path');
 const L = require('../public/js/i18n.js');
 
-const src = ['app.js', 'ui.js', 'auth.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', 'public', 'js', f), 'utf8')).join('\n');
+const FILES = fs.readdirSync(path.join(__dirname, '..', 'public', 'js')).filter((f) => !['i18n.js', 'calc.js', 'db.js', 'xlsx.js', 'codes.js', 'invoice-export.js'].includes(f)); // the others hold no texts
+const src = FILES.map((f) => fs.readFileSync(path.join(__dirname, '..', 'public', 'js', f), 'utf8')).join('\n');
 const BENGALI = /[\u0980-\u09FF]/;
 
 test('English and Bangla have exactly the same keys', () => {
@@ -16,14 +17,16 @@ test('English and Bangla have exactly the same keys', () => {
 });
 
 test('every snake_case key used in the code is translated', () => {
-  const NOT_KEYS = new Set(['name_en', 'name_bn', 'd0_30', 'd31_60', 'd61_90']); // record fields and due-age bucket ids, not text
+  const NOT_KEYS = new Set(['name_en', 'name_bn', 'd0_30', 'd31_60', 'd61_90', // record fields and due-age bucket ids, not text
+    'below_cost', 'trx_twice', 'high_rate', 'big_qty', // kinds of unusual entry (their texts are chk_...)
+    'sales_total', 'goods_profit', 'dl_status', 'code_128', 'ean_13', 'ean_8', 'upc_a']);
   const used = new Set();
   const re = /'([a-z][a-z0-9]*(?:_[a-z0-9]+)+)'/g;
   let m;
   while ((m = re.exec(src))) if (!NOT_KEYS.has(m[1])) used.add(m[1]);
   const missing = [...used].filter((k) => !(k in L.en));
-  assert.deepEqual(missing, []);
-  assert.ok(used.size > 250, 'scanned ' + used.size + ' keys');
+  assert.deepEqual(missing.sort(), []);
+  assert.ok(used.size > 500, 'scanned ' + used.size + ' keys');
 });
 
 test('every word passed to t()/T() is translated (one-word keys too)', () => {
@@ -34,10 +37,10 @@ test('every word passed to t()/T() is translated (one-word keys too)', () => {
 
 test('dynamically built keys exist', () => {
   const keys = [];
-  ['cash', 'bkash', 'nagad', 'rocket', 'bank', 'cheque'].forEach((m) => keys.push('m_' + m));
+  ['cash', 'bkash', 'nagad', 'rocket', 'upay', 'bank', 'cheque'].forEach((m) => keys.push('m_' + m));
   ['cement', 'bricks', 'sand', 'concrete', 'redsand', 'rod', 'other'].forEach((c) => keys.push('cat_' + c));
   ['owner', 'admin'].forEach((r) => keys.push('role_' + r));
-  ['created', 'edited', 'deleted'].forEach((a) => keys.push('act_' + a));
+  ['created', 'edited', 'deleted', 'restored'].forEach((a) => keys.push('act_' + a));
   ['login', 'signup', 'logout', 'expired', 'failed', 'blocked'].forEach((e) => keys.push('ev_' + e));
   ['online', 'offline', 'local'].forEach((x) => keys.push('acct_mode_' + x));
   ['due', 'oldest', 'name'].forEach((x) => keys.push('due_sort_' + x));
@@ -46,9 +49,16 @@ test('dynamically built keys exist', () => {
     'err_locked', 'err_owner_only', 'err_not_found', 'err_self', 'err_current_password', 'err_offline', 'err_offline_unknown', 'err_need_online', 'err_access_key', 'err_session_ended'].forEach((k) => keys.push(k));
   ['bag', 'piece', 'cft', 'kg', 'ton', 'truck'].forEach((u) => ['_one', '_many', '_label'].forEach((s) => keys.push('unit_' + u + s)));
   ['name', 'due', 'bill', 'recent'].forEach((s) => keys.push('sort_' + s));
-  ['today', '7', '30', 'month', 'all'].forEach((r) => keys.push('range_' + r));
-  ['dashboard', 'sale', 'purchase', 'transactions', 'customers', 'suppliers', 'stock', 'products', 'settings'].forEach((n) => keys.push('nav_' + n));
+  ['today', 'yesterday', '7', '30', 'month', 'lastmonth', 'year', 'all'].forEach((r) => keys.push('range_' + r));
+  ['dashboard', 'sale', 'purchase', 'transactions', 'customers', 'suppliers', 'stock', 'products', 'settings', 'reports', 'assistant', 'deliveries', 'reminders'].forEach((n) => keys.push('nav_' + n));
   ['err_date', 'err_customer', 'err_supplier', 'err_no_items', 'err_item_product', 'err_item_qty', 'err_item_rate', 'err_discount', 'err_charges', 'err_paid', 'err_discount_exceeds'].forEach((k) => keys.push(k));
+  ['now', 'soon', 'ok', 'idle'].forEach((u) => keys.push('urg_' + u));
+  ['trx_twice', 'twice', 'future', 'free', 'below_cost', 'high_rate', 'big_qty'].forEach((c) => keys.push('chk_' + c));
+  ['personal', 'agent', 'merchant'].forEach((w) => keys.push('wal_' + w, 'wal_do_' + w));
+  ['pending', 'way', 'done', 'to_way', 'to_done', 'date', 'truck', 'driver', 'phone', 'address'].forEach((d) => keys.push('dl_' + d));
+  ['sale', 'purchase', 'receipt', 'payment'].forEach((e) => keys.push('ent_' + e));
+  ['todo_remind', 'todo_deliver', 'todo_check'].forEach((x) => keys.push(x + '_n', x + '_one'));
+  ['err_ai_setup', 'err_ai_credit', 'err_ai_busy', 'err_ai_photo', 'err_ai_off', 'err_ai_limit', 'err_ai_empty'].forEach((e) => keys.push(e));
   for (const k of keys) {
     assert.ok(L.en[k], 'en missing ' + k);
     assert.ok(L.bn[k], 'bn missing ' + k);

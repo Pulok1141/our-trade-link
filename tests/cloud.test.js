@@ -14,8 +14,8 @@ function start(opts) {
   const now = () => clock.t;
   const mem = createMemoryRedis({ now, token: 'test-token' });
   const redis = createUpstash({ url: 'https://memory.upstash.test', token: 'test-token', fetch: mem.fetch });
-  const cloud = opts.noDb ? null : createCloud({ redis, now, sleep: () => Promise.resolve() });
-  const handler = createHandler({ getCloud: () => cloud, origins: ['http://pages.test'], cronSecret: opts.cronSecret });
+  const cloud = opts.noDb ? null : createCloud({ redis, now, sleep: () => Promise.resolve(), ai: opts.ai });
+  const handler = createHandler({ getCloud: () => cloud, origins: ['http://pages.test'], cronSecret: opts.cronSecret, aiKey: opts.aiKey });
   const server = http.createServer((req, res) => handler(req, res).catch((e) => { res.writeHead(500); res.end(String(e)); }));
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => {
     resolve({ base: 'http://127.0.0.1:' + server.address().port, server, mem, clock, cloud, close: () => new Promise((r) => server.close(r)) });
@@ -326,7 +326,7 @@ test('sign-up and sign-in floods from one network are slowed down', async () => 
   } finally { await app.close(); }
 });
 
-test('nightly online backups: kept 7 days, owner can download one and it restores in the app', async () => {
+test('nightly online backups: 7 daily, then weekly and monthly copies, owner can download one and it restores in the app', async () => {
   const app = await start({ cronSecret: 'cron-secret-123' });
   try {
     const a = (await call(app, 'POST', 'auth/signup', owner)).json;
@@ -336,21 +336,87 @@ test('nightly online backups: kept 7 days, owner can download one and it restore
     assert.equal(run.json.saved, 1);
     assert.equal((await call(app, 'GET', 'cron/backup', null, 'cron-secret-123')).json.skipped, true, 'once per day');
 
-    for (let d = 1; d <= 9; d++) {
+    for (let d = 1; d <= 100; d++) {
       app.clock.t += 86400000;
-      if (d === 3) await call(app, 'POST', 'sync', { sinceRev: 0, dbId: a.shop.id, changes: [{ col: 'customers', rec: rec('c2', 200 + d) }] }, (await call(app, 'POST', 'auth/login', owner)).json.token);
+      await call(app, 'POST', 'sync', { sinceRev: 0, dbId: a.shop.id, changes: [{ col: 'customers', rec: rec('c2', 200 + d) }] }, a.token);
       await call(app, 'GET', 'cron/backup', null, 'cron-secret-123');
     }
     const list = await call(app, 'GET', 'backups', null, a.token);
     assert.equal(list.status, 200);
-    assert.ok(list.json.backups.length >= 1 && list.json.backups.length <= 7, 'kept: ' + list.json.backups.length);
+    const days = list.json.backups.map((b) => b.day), age = (day) => Math.round((app.clock.t - Date.parse(day)) / 86400000);
+    assert.ok(days.length >= 14 && days.length <= 27, 'kept: ' + days.length);
+    assert.equal(days.filter((x) => age(x) < 7).length, 7, 'every one of the last 7 days');
+    assert.ok(days.some((x) => age(x) > 80), 'an old monthly copy is still there: ' + days);
+    assert.deepEqual(days, days.slice().sort().reverse(), 'newest first');
     const latest = list.json.backups[0];
     assert.equal(latest.records, 2);
     const snap = await call(app, 'GET', 'backups/' + latest.day, null, a.token);
     assert.equal(snap.json.app, 'Our Trade Link');
     assert.deepEqual(snap.json.data.customers.map((c) => c.id).sort(), ['c1', 'c2'], 'deleted records are left out');
     assert.match(snap.headers.get('content-disposition'), /attachment/);
+    const oldest = await call(app, 'GET', 'backups/' + days[days.length - 1], null, a.token);
+    assert.equal(oldest.json.data.customers.length, 2, 'the oldest copy still opens');
     const now = await call(app, 'GET', 'backup', null, a.token);
     assert.equal(now.json.data.customers.length, 2);
+    app.clock.t += 86400000;
+    const quiet = await call(app, 'GET', 'cron/backup', null, 'cron-secret-123');
+    assert.deepEqual([quiet.json.saved, quiet.json.kept], [0, 1], 'nothing changed: the last copy is kept, the same data is not stored twice');
   } finally { await app.close(); }
+});
+
+test('change history: who changed what, only inside the own shop, staff see only their own', async () => {
+  const app = await start();
+  try {
+    const a = (await call(app, 'POST', 'auth/signup', owner)).json, b = (await call(app, 'POST', 'auth/signup', { name: 'Other', identifier: 'other@gmail.com', password: 'secret123' })).json;
+    const put = (u, r) => call(app, 'POST', 'sync', { sinceRev: 0, dbId: u.shop.id, changes: [{ col: 'customers', rec: r }] }, u.token);
+    await put(a, rec('c1', 100, { phone: '01711111111' }));
+    assert.equal((await call(app, 'GET', 'history', null, a.token)).json.history.length, 0, 'a new record is not a change');
+    await put(a, rec('c1', 200, { phone: '01822222222' }));
+    await put(a, rec('c1', 300, { phone: '01822222222', deleted: true }));
+    const h = (await call(app, 'GET', 'history', null, a.token)).json.history;
+    assert.deepEqual(h.map((x) => x.act), ['deleted', 'edited'], 'newest first');
+    assert.deepEqual(h[1].ch, [['phone', '01711111111', '01822222222']]);
+    assert.equal(h[1].by, a.user.id);
+    assert.equal((await call(app, 'GET', 'history', null, b.token)).json.history.length, 0, 'another shop sees nothing of it');
+    assert.equal((await call(app, 'GET', 'history')).status, 401);
+    const st = (await call(app, 'GET', 'storage', null, a.token)).json;
+    assert.equal(st.limit, 256 * 1024 * 1024);
+    assert.ok(st.records === 1 && st.used > 0 && st.roomFor > 50000, JSON.stringify(st));
+  } finally { await app.close(); }
+});
+
+test('AI helpers: off until the owner turns them on, several models, next one takes over, limits', async () => {
+  const fake = require('../tools/fake-ai.js');
+  fake.reset();
+  const { createAi } = require('../api/_lib/ai.js');
+  const app = await start({ ai: createAi({ fetch: fake.fetch }), aiKey: 'pretend' });
+  try {
+    const a = (await call(app, 'POST', 'auth/signup', owner)).json;
+    const ask = (q) => call(app, 'POST', 'ai/ask', { question: q, facts: { today: { sales: 100 } }, lang: 'en' }, a.token);
+    assert.equal((await call(app, 'POST', 'ai/ask', { question: 'x' })).status, 401, 'needs an account');
+    let r = await ask('How are sales?');
+    assert.deepEqual([r.status, r.json.error, fake.calls.length], [403, 'err_ai_off', 0], 'nothing is sent before the owner agrees');
+    r = await call(app, 'POST', 'ai/switch', { on: true }, a.token);
+    assert.deepEqual([r.json.ready, r.json.on], [true, true]);
+    r = await ask('How are sales?');
+    assert.equal(r.status, 200);
+    assert.match(r.json.model, /^anthropic\//);
+    assert.equal(fake.calls[0].req.providerOptions.gateway.disallowPromptTraining, true);
+    fake.setRefuse({ [r.json.model]: 403 });
+    r = await ask('And now?');
+    assert.equal(r.status, 200);
+    assert.match(r.json.model, /^google\//, 'the next model answers');
+    r = await call(app, 'POST', 'ai/bill', { image: 'data:image/jpeg;base64,AAAA', products: [{ id: 'p1', name: 'Cement' }, { id: 'p2', name: 'Bricks' }], suppliers: ['Rahman'] }, a.token);
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.json.items.map((x) => x.sure), [true, false], 'a line the two models read differently is marked');
+    assert.equal(new Set(r.json.readers.map((m) => m.split('/')[0])).size, 2, 'two different companies read it');
+    assert.equal((await call(app, 'POST', 'ai/bill', { image: 'https://example.com/a.jpg' }, a.token)).json.error, 'err_ai_photo');
+    fake.setRefuse({ '*': 403 });
+    assert.equal((await ask('Anyone?')).json.error, 'err_ai_credit');
+    fake.setRefuse({});
+    let last;
+    for (let i = 0; i < 9; i++) last = await ask('Again ' + i);
+    assert.deepEqual([last.status, last.json.error], [429, 'err_ai_limit']);
+    assert.ok(!JSON.stringify(fake.calls.map((c) => c.req)).includes('owner@gmail.com'), 'the account name is never sent to an AI');
+  } finally { fake.reset(); await app.close(); }
 });

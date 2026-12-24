@@ -7,18 +7,29 @@
  */
 'use strict';
 
-const VERSION = 'otl-v1.5.0';
+const VERSION = 'otl-v2.0.0';
 const FONT_CACHE = 'otl-fonts-v1';
 const SHELL = [
   './',
   'index.html',
   'css/styles.css',
-  'js/calc.js',
+  'js/boot.js', 'js/calc.js',
   'js/i18n.js',
   'js/db.js',
   'js/auth.js',
   'js/ui.js',
   'js/invoice-export.js',
+  'js/insights.js',
+  'js/xlsx.js',
+  'js/codes.js',
+  'js/connect.js',
+  'js/profile.js',
+  'js/pay.js',
+  'js/reports.js',
+  'js/ops.js',
+  'js/history.js',
+  'js/assistant.js',
+  'js/motion.js',
   'js/app.js',
   'manifest.webmanifest',
   'icons/logo.svg',

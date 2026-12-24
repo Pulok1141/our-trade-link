@@ -21,7 +21,8 @@
     { id: 'p-redsand', category: 'redsand', unit: 'bag', name_en: 'Red Sand', name_bn: 'লাল বালু', buyRate: 70, sellRate: 90, openingStock: 0, lowStock: 50, order: 5, core: true },
     { id: 'p-rod', category: 'rod', unit: 'kg', name_en: 'Rod', name_bn: 'রড', buyRate: 92, sellRate: 98, openingStock: 0, lowStock: 500, order: 6, core: true }
   ];
-  var METHODS = ['cash', 'bkash', 'nagad', 'rocket', 'bank', 'cheque'];
+  var METHODS = window.OTLInsights.METHODS; // cash, bKash, Nagad, Rocket, Upay, bank, cheque
+  var V = {};                               // screens and windows from the other files, filled in at the end of this file
   var UNITS = ['bag', 'piece', 'cft', 'kg', 'ton', 'truck'];
   var CATEGORIES = ['cement', 'bricks', 'sand', 'concrete', 'redsand', 'rod', 'other'];
   var KIND = {
@@ -92,6 +93,42 @@
     return '<tr class="empty-row"><td colspan="' + cols + '"><div class="empty-inline">' + icon('list') + '<span>' + esc(text) + '</span></div></td></tr>';
   }
 
+  /*
+   * Long lists stay fast: the first 100 rows are drawn at once and the next ones as you scroll down.
+   * Totals, Excel, CSV and print always use every row. "keep" remembers how many rows are open.
+   */
+  var LIST_STEP = 100;
+  function listStart(keep, key) {
+    if (keep.key !== key) { keep.key = key; keep.n = LIST_STEP; }
+    keep.n = Math.min(Math.max(keep.n, LIST_STEP), 1000);
+    return keep.n;
+  }
+  function listMore(box, rows, rowHtml, keep) {
+    if (rows.length <= keep.n) return;
+    var body = box.querySelector('tbody'), bar = document.createElement('div');
+    bar.className = 'list-more';
+    bar.innerHTML = '<span></span><button type="button" class="btn btn-ghost btn-sm">' + T('list_more') + '</button>';
+    box.querySelector('.table-card').appendChild(bar);
+    var watch = null;
+    function label() { bar.firstChild.textContent = t('list_shown', { a: U.loc(keep.n), b: U.loc(rows.length) }); }
+    function add() {
+      body.insertAdjacentHTML('beforeend', rows.slice(keep.n, keep.n + LIST_STEP).map(rowHtml).join(''));
+      keep.n = Math.min(rows.length, keep.n + LIST_STEP);
+      if (keep.n >= rows.length) { if (watch) watch.disconnect(); bar.remove(); return; }
+      label();
+      if (watch) { watch.unobserve(bar); watch.observe(bar); } // still in sight: ask again
+    }
+    label();
+    bar.lastChild.addEventListener('click', add);
+    if (window.IntersectionObserver) {
+      watch = new IntersectionObserver(function (seen) {
+        if (!bar.isConnected) { watch.disconnect(); return; }
+        if (seen.some(function (x) { return x.isIntersecting; })) add();
+      }, { rootMargin: '500px' });
+      watch.observe(bar);
+    }
+  }
+
   function dueBadge(s) {
     if (s.due > 0) return '<span class="amt neg">' + money(s.due) + '</span>';
     if (s.advance > 0) return '<span class="amt pos">' + money(s.advance) + ' <small>' + T('advance') + '</small></span>';
@@ -114,7 +151,9 @@
   }
 
   /** Unified, newest-first list of sales, purchases and payments. */
+  var lastTx = null; // kept until the shop data changes
   function txList(d) {
+    if (d.frozen && lastTx && lastTx.data === d) return lastTx.list;
     var cm = byId(d.customers), sm = byId(d.suppliers), out = [];
     C.active(d.sales).forEach(function (s) {
       var tt = C.invoiceTotals(s), c = cm[s.customerId];
@@ -130,6 +169,7 @@
       out.push({ type: isIn ? 'receipt' : 'payment', id: p.id, date: p.date, createdAt: p.createdAt, no: p.no, partyName: party ? party.name : '—', partyHref: (isIn ? '#/customer/' : '#/supplier/') + p.partyId, items: null, total: C.round2(p.amount), paid: C.round2(p.amount), due: 0, doc: p });
     });
     out.sort(C.byDateDesc);
+    if (d.frozen) lastTx = { data: d, list: out };
     return out;
   }
 
@@ -208,6 +248,7 @@
         field('phone', '<input class="input" name="phone" inputmode="tel" value="' + esc(p.phone || '') + '" placeholder="01XXXXXXXXX">') +
         field('opening_due', '<input class="input" name="openingDue" inputmode="decimal" value="' + esc(p.openingDue ? String(p.openingDue) : '') + '" placeholder="' + U.loc(0) + '">') +
         field('address', '<input class="input" name="address" value="' + esc(p.address || '') + '">', false, 'span-2') +
+        (isC ? field('credit_limit', '<input class="input" name="creditLimit" inputmode="decimal" value="' + esc(p.creditLimit ? String(p.creditLimit) : '') + '" placeholder="' + T('credit_none') + '">', false, 'span-2', T('credit_hint')) : '') +
         field('note', '<textarea class="input" name="note" rows="2">' + esc(p.note || '') + '</textarea>', false, 'span-2') +
         '<div class="form-errors span-2" data-errors hidden></div><button type="submit" hidden></button></form>',
       footer: '<button type="button" class="btn btn-ghost" data-close>' + T('cancel') + '</button><button type="button" class="btn btn-primary" data-save>' + icon('check') + T('save') + '</button>',
@@ -215,10 +256,11 @@
         var f = el.querySelector('[data-pform]');
         function submit() {
           var name = f.name.value.trim();
-          var od = optNum(f.openingDue.value);
+          var od = optNum(f.openingDue.value), limit = isC ? optNum(f.creditLimit.value) : 0;
           var errs = [];
           if (!name) errs.push(t('err_name'));
           if (!isFinite(od)) errs.push(t('err_number') + ' — ' + t('opening_due'));
+          if (!isFinite(limit) || limit < 0) errs.push(t('err_number') + ' — ' + t('credit_limit'));
           var box = el.querySelector('[data-errors]');
           if (errs.length) { box.hidden = false; box.innerHTML = errs.map(esc).join('<br>'); return; }
           var dup = S.all(k.col).some(function (x) { return x.id !== p.id && norm(x.name) === norm(name); });
@@ -227,6 +269,7 @@
           ask.then(function (ok) {
             if (!ok) return;
             var rec = Object.assign({}, p, { name: name, phone: f.phone.value.trim(), address: f.address.value.trim(), openingDue: od, note: f.note.value.trim() });
+            if (limit > 0) rec.creditLimit = limit; else delete rec.creditLimit;
             var saved = S.save(k.col, rec);
             U.toast(t(isC ? 'cust_saved' : 'sup_saved'));
             close();
@@ -253,8 +296,9 @@
 
   /* ---------- payment modal ---------- */
 
-  function paymentModal(kind, partyId, payment) {
-    var k = KIND[kind], isIn = kind === 'customer';
+  /** preset: { amount, method, date, trxId } already known (from a payment message or the assistant). */
+  function paymentModal(kind, partyId, payment, preset) {
+    var k = KIND[kind], isIn = kind === 'customer', first = payment || preset || {}, saving = false;
     var party = S.getRaw(k.col, partyId);
     if (!party) return;
     var s = C.partySummary(party, data(), kind);
@@ -264,11 +308,11 @@
       body: '<form class="grid g-2" data-payform novalidate autocomplete="off">' +
         '<div class="due-banner span-2"><div><span>' + T('current_due') + '</span><b>' + money(dueNow) + '</b></div>' +
         (dueNow > 0 ? '<button type="button" class="btn btn-soft btn-sm" data-fill-due>' + T('full_due') + '</button>' : '') + '</div>' +
-        field('pay_amount', '<input class="input input-lg" name="amount" inputmode="decimal" value="' + (payment ? esc(String(payment.amount)) : '') + '" placeholder="' + U.loc(0) + '" autofocus>', true, 'span-2') +
-        field('date', dateInput('date', payment ? payment.date : today()), true) +
+        field('pay_amount', '<input class="input input-lg" name="amount" inputmode="decimal" value="' + (first.amount != null ? esc(String(first.amount)) : '') + '" placeholder="' + U.loc(0) + '" autofocus>', true, 'span-2') +
+        field('date', dateInput('date', first.date || today()), true) +
         field('method', '<select class="input" name="method">' + METHODS.map(function (m) {
-          return '<option value="' + m + '"' + ((payment ? payment.method : 'cash') === m ? ' selected' : '') + '>' + T('m_' + m) + '</option>';
-        }).join('') + '</select>') +
+          return '<option value="' + m + '"' + ((first.method || 'cash') === m ? ' selected' : '') + '>' + T('m_' + m) + '</option>';
+        }).join('') + '</select>') + V.trxField(first.trxId, first.method || 'cash', 'span-2') +
         field('note', '<input class="input" name="note" value="' + esc(payment ? payment.note || '' : '') + '">', false, 'span-2') +
         '<div class="form-hint span-2" data-hint hidden></div><div class="form-errors span-2" data-errors hidden></div><button type="submit" hidden></button></form>',
       footer: '<button type="button" class="btn btn-ghost" data-close>' + T('cancel') + '</button><button type="button" class="btn btn-primary" data-save>' + icon('check') + T('save') + '</button>',
@@ -282,6 +326,8 @@
           if (over) hint.textContent = t('pay_more_than_due', { x: money(dueNow) });
         }
         f.amount.addEventListener('input', check);
+        check();
+        f.method.addEventListener('change', function () { el.querySelector('[data-trx-field]').hidden = f.method.value === 'cash'; });
         var fill = el.querySelector('[data-fill-due]');
         if (fill) fill.addEventListener('click', function () { f.amount.value = String(dueNow); check(); f.amount.focus(); });
         function submit() {
@@ -291,13 +337,21 @@
           if (!isFinite(a) || a <= 0) errs.push(t('err_amount'));
           if (!/^\d{4}-\d{2}-\d{2}$/.test(f.date.value)) errs.push(t('err_date'));
           if (errs.length) { box.hidden = false; box.innerHTML = errs.map(esc).join('<br>'); return; }
-          var rec = Object.assign({}, payment || {}, {
-            partyType: kind, partyId: party.id, amount: a, date: f.date.value, method: f.method.value, note: f.note.value.trim()
+          if (saving) return; // a second press while a question is open must not save twice
+          saving = true;
+          var trx = f.method.value !== 'cash' ? window.OTLInsights.cleanTrx(f.trxId.value) : '';
+          V.trxOk(trx, payment && payment.id).then(function (ok) {
+            saving = false;
+            if (!ok) return;
+            var rec = Object.assign({}, payment || {}, {
+              partyType: kind, partyId: party.id, amount: a, date: f.date.value, method: f.method.value, note: f.note.value.trim()
+            });
+            if (trx) rec.trxId = trx; else delete rec.trxId;
+            if (!rec.no) rec.no = C.nextNumber(data().payments, k.payPrefix);
+            var saved = S.save('payments', rec);
+            close();
+            U.toast(t('pay_saved', { no: saved.no }), 'success', isIn ? { label: t('rc_print'), run: function () { V.receiptModal(V.moneyReceipt(saved)); } } : null);
           });
-          if (!rec.no) rec.no = C.nextNumber(data().payments, k.payPrefix);
-          var saved = S.save('payments', rec);
-          U.toast(t('pay_saved', { no: saved.no }));
-          close();
         }
         el.querySelector('[data-save]').addEventListener('click', submit);
         f.addEventListener('submit', function (e) { e.preventDefault(); submit(); });
@@ -367,10 +421,12 @@
         field('sell_rate', '<input class="input" name="sellRate" inputmode="decimal" value="' + esc(x.sellRate != null ? String(x.sellRate) : '') + '" placeholder="' + U.loc(0) + '">') +
         field('opening_stock', '<input class="input" name="openingStock" inputmode="decimal" value="' + esc(x.openingStock ? String(x.openingStock) : '') + '" placeholder="' + U.loc(0) + '">') +
         field('low_alert', '<input class="input" name="lowStock" inputmode="decimal" value="' + esc(x.lowStock ? String(x.lowStock) : '') + '" placeholder="' + U.loc(0) + '">') +
+        V.barcodeField(x.barcode) +
         '<div class="form-errors span-2" data-errors hidden></div><button type="submit" hidden></button></form>',
       footer: '<button type="button" class="btn btn-ghost" data-close>' + T('cancel') + '</button><button type="button" class="btn btn-primary" data-save>' + icon('check') + T('save') + '</button>',
       onMount: function (el, close) {
         var f = el.querySelector('[data-prodform]');
+        V.bindBarcodeField(el);
         function submit() {
           var errs = [];
           var nameEn = f.name_en.value.trim(), nameBn = f.name_bn.value.trim();
@@ -381,9 +437,12 @@
             if (!isFinite(v) || (key !== 'openingStock' && v < 0)) errs.push(t('err_number') + ' — ' + f[key].closest('.field').querySelector('.label').textContent.replace('*', '').trim());
             vals[key] = v;
           });
+          var code = C.normalizeDigits(f.barcode.value).trim(), codeErr = V.barcodeError(code, x.id);
+          if (codeErr) errs.push(codeErr);
           var box = el.querySelector('[data-errors]');
           if (errs.length) { box.hidden = false; box.innerHTML = errs.map(esc).join('<br>'); return; }
           var rec = Object.assign({}, x, vals, { name_en: nameEn || nameBn, name_bn: nameBn, category: f.category.value, unit: f.unit.value });
+          if (code) rec.barcode = code; else delete rec.barcode;
           if (!rec.order) rec.order = 50;
           S.save('products', rec);
           U.toast(t('prod_saved'));
@@ -446,7 +505,7 @@
       lang: U.prefs.lang,
       shop: { name: shopName(), tagline: t('app_tagline'), lines: shopLines },
       title: t(isSale ? 'inv_title' : 'inv_purchase_title'),
-      meta: [[t('invoice_no'), doc.no || ''], [t('date'), U.date(doc.date)], [t('method'), t('m_' + (doc.method || 'cash'))]],
+      meta: [[t('invoice_no'), doc.no || ''], [t('date'), U.date(doc.date)], [t('method'), t('m_' + (doc.method || 'cash'))]].concat(doc.trxId ? [[t('trx_id'), doc.trxId]] : []),
       partyLabel: t(isSale ? 'inv_bill_to' : 'inv_from'),
       party: { name: party.name, lines: partyLines },
       columns: [t('sl'), t('product'), t('qty'), t('rate'), t('amount')],
@@ -498,7 +557,7 @@
       printHeader(isSale ? 'inv_title' : 'inv_purchase_title',
         '<table class="inv-meta-t"><tr><td>' + T('invoice_no') + '</td><td><b>' + esc(doc.no || '') + '</b></td></tr>' +
         '<tr><td>' + T('date') + '</td><td>' + U.date(doc.date) + '</td></tr>' +
-        '<tr><td>' + T('method') + '</td><td>' + T('m_' + (doc.method || 'cash')) + '</td></tr></table>') +
+        '<tr><td>' + T('method') + '</td><td>' + T('m_' + (doc.method || 'cash')) + '</td></tr>' + (doc.trxId ? '<tr><td>' + T('trx_id') + '</td><td>' + esc(doc.trxId) + '</td></tr>' : '') + '</table>') +
       '<div class="inv-party"><div class="inv-label">' + T(isSale ? 'inv_bill_to' : 'inv_from') + '</div>' +
       '<div class="inv-pname">' + esc(party.name) + '</div>' +
       (party.phone ? '<div>' + T('phone') + ': ' + esc(party.phone) + '</div>' : '') +
@@ -544,7 +603,7 @@
       else if (r.type === 'payment') { label = t(isC ? 'ledger_payment_in' : 'ledger_payment_out'); ic = isC ? 'arrowIn' : 'arrowOut'; }
       else { label = t(isC ? 'ledger_sale' : 'ledger_purchase'); ic = isC ? 'sale' : 'purchase'; if (withActions) ref = '<a href="#/invoice/' + r.type + '/' + r.doc.id + '">' + esc(r.ref) + '</a>'; }
       var txType = r.type === 'payment' ? (isC ? 'receipt' : 'payment') : r.type;
-      var extra = r.doc && r.doc.items ? '<small>' + esc(itemsSummary(r.doc.items, byId(data().products))) + '</small>' : (r.doc && r.doc.method ? '<small>' + T('m_' + r.doc.method) + (r.doc.note ? ' · ' + esc(r.doc.note) : '') + '</small>' : '');
+      var extra = r.doc && r.doc.items ? '<small>' + esc(itemsSummary(r.doc.items, byId(data().products))) + '</small>' : (r.doc && r.doc.method ? '<small>' + T('m_' + r.doc.method) + (r.doc.trxId ? ' · ' + esc(r.doc.trxId) : '') + (r.doc.note ? ' · ' + esc(r.doc.note) : '') + '</small>' : '');
       return '<tr><td data-label="' + T('date') + '">' + (r.date ? U.date(r.date) : '—') + '</td>' +
         '<td data-label="' + T('tx_type') + '"><div class="cell-type">' + icon(ic) + '<div><b>' + esc(label) + '</b>' + extra + '</div></div></td>' +
         '<td data-label="' + T('ref') + '">' + (ref || '—') + '</td>' +
@@ -642,6 +701,21 @@
       (o.sub ? '<div class="kpi-sub">' + o.sub + '</div>' : '') + '</a>';
   }
 
+  /** What needs doing today, worked out from the shop's own figures. */
+  function todayCard(d, td) {
+    if (!S.all('sales').length) return '';
+    var x = window.OTLInsights.todayList(d, td), list = [];
+    var add = function (ic, href, html, tone) { list.push('<a class="todo-item' + (tone ? ' ' + tone : '') + '" href="' + href + '">' + icon(ic) + '<span>' + html + '</span></a>'); };
+    var now = x.restock.filter(function (r) { return r.urgency === 'now'; });
+    if (x.restock.length) add('stock', '#/reports/restock', T('todo_restock', { p: x.restock.slice(0, 3).map(function (r) { return pname(S.getRaw('products', r.productId)); }).join(', ') }), now.length ? 'hot' : '');
+    if (x.reminders.length) add('bell', '#/reminders', tn('todo_remind_n', x.reminders.length));
+    if (x.deliveries.length) add('truck', '#/deliveries', tn('todo_deliver_n', x.deliveries.length));
+    if (x.checks.length) add('alert', '#/reports/check', tn('todo_check_n', x.checks.length));
+    if (!x.closed && new Date().getHours() >= 17) add('wallet', '#/reports/closing', T('todo_close'));
+    return '<section class="card todo-card"><div class="card-head"><h2>' + icon('spark') + T('todo_title') + '</h2><a class="link" href="#/assistant">' + T('todo_ask') + '</a></div>' +
+      (list.length ? '<div class="todo-list">' + list.join('') + '</div>' : '<p class="muted">' + T('todo_none') + '</p>') + '</section>';
+  }
+
   function Dashboard() {
     var series = [];
     return {
@@ -672,6 +746,8 @@
             '<div class="btn-row"><a class="btn btn-primary" href="#/products">' + icon('tag') + T('welcome_prices') + '</a>' +
             '<button type="button" class="btn btn-ghost" data-demo>' + icon('download') + T('demo_load') + '</button></div></div></div>';
         }
+
+        h += todayCard(d, td);
 
         // alerts
         var alerts = prods.filter(function (p) { return sm[p.id] && (sm[p.id].isLow || sm[p.id].isNegative); });
@@ -745,7 +821,7 @@
       '<td data-label="' + T('tx_type') + '">' + txBadge(r.type) + '</td>' +
       '<td data-label="' + T('ref') + '"><span class="mono">' + esc(r.no || '') + '</span></td>' +
       '<td data-label="' + T('tx_party') + '"><a class="strong-link" href="' + r.partyHref + '">' + esc(r.partyName) + '</a>' +
-      (r.items ? '<small class="cell-sub">' + esc(itemsSummary(r.items, byId(data().products))) + '</small>' : (r.doc.method ? '<small class="cell-sub">' + T('m_' + r.doc.method) + '</small>' : '')) + '</td>' +
+      (r.items ? '<small class="cell-sub">' + esc(itemsSummary(r.items, byId(data().products))) + '</small>' : (r.doc.method ? '<small class="cell-sub">' + T('m_' + r.doc.method) + (r.doc.trxId ? ' · ' + esc(r.doc.trxId) : '') + '</small>' : '')) + '</td>' +
       '<td class="r strong" data-label="' + T('total') + '">' + money(r.total) + '</td>' +
       '<td class="r" data-label="' + T('paid') + '">' + money(r.paid) + '</td>' +
       '<td class="r" data-label="' + T('due') + '">' + (r.due > 0 ? '<span class="amt neg">' + money(r.due) + '</span>' : '<span class="amt zero">—</span>') + '</td>' +
@@ -755,8 +831,11 @@
   /* ---------- sale / purchase form ---------- */
 
   function loadDraft(kind) { try { return JSON.parse(localStorage.getItem('otl:draft:' + kind) || 'null'); } catch (e) { return null; } }
-  function storeDraft(kind, st) { if (st.id) return; try { localStorage.setItem('otl:draft:' + kind, JSON.stringify(st)); } catch (e) { /* ignore */ } }
+  function storeDraft(kind, st) { if (st.id || st.noDraft) return; try { localStorage.setItem('otl:draft:' + kind, JSON.stringify(st)); } catch (e) { /* ignore */ } }
   function clearDraft(kind) { try { localStorage.removeItem('otl:draft:' + kind); } catch (e) { /* ignore */ } }
+
+  var waiting = null; // a form filled in by the assistant, a scan or the restock page: used once, never kept as a draft
+  function prefill(kind, values) { waiting = { kind: kind, values: values }; go('#/' + kind + '/new'); }
 
   function InvoiceForm(kind, idParam, q) {
     var isSale = kind === 'sale';
@@ -774,7 +853,13 @@
     }
     function fresh() {
       var first = products()[0];
-      return { id: null, date: today(), partyId: null, partyName: '', phone: '', address: '', items: [blankItem(first ? first.id : '')], discount: '', charges: '', paid: '', method: 'cash', note: '' };
+      return { id: null, date: today(), partyId: null, partyName: '', phone: '', address: '', items: [blankItem(first ? first.id : '')], discount: '', charges: '', paid: '', method: 'cash', trxId: '', note: '', delivery: null };
+    }
+    function deliveryState(d) {
+      if (!d) return null;
+      var o = { doneOn: d.doneOn };
+      V.DL_FIELDS.forEach(function (key) { o[key] = d[key] || ''; });
+      return o;
     }
 
     if (editing) {
@@ -783,8 +868,14 @@
         id: editing.id, date: editing.date, partyId: editing[k.key], partyName: party0.name || '', phone: party0.phone || '', address: party0.address || '',
         items: (editing.items || []).map(function (it) { return { productId: it.productId, qty: String(it.qty), rate: String(it.rate) }; }),
         discount: editing.discount ? String(editing.discount) : '', charges: editing.charges ? String(editing.charges) : '',
-        paid: String(editing.paid || 0), method: editing.method || 'cash', note: editing.note || ''
+        paid: String(editing.paid || 0), method: editing.method || 'cash', trxId: editing.trxId || '', note: editing.note || '', delivery: deliveryState(editing.delivery)
       };
+    } else if (waiting && waiting.kind === kind) {
+      var w = waiting.values, wp = w.partyId ? S.get(k.col, w.partyId) : null;
+      waiting = null;
+      st = Object.assign(fresh(), { noDraft: true, date: w.date || today(), dateTouched: !!w.date && w.date !== today(), partyId: wp ? wp.id : null, partyName: wp ? wp.name : w.partyName || '', phone: wp ? wp.phone || '' : '', address: wp ? wp.address || '' : '', discount: w.discount || '', paid: w.paid || '', method: w.method || 'cash', note: w.note || '' });
+      st.items = (w.items || []).map(function (it) { var b = blankItem(it.productId && S.get('products', it.productId) ? it.productId : ''); b.qty = it.qty || ''; if (it.rate) b.rate = it.rate; return b; });
+      if (!st.items.length) st.items = [blankItem('')];
     } else {
       st = loadDraft(kind) || fresh();
       if (!st.items || !st.items.length) st.items = [blankItem('')];
@@ -902,7 +993,37 @@
         inp.classList.toggle('invalid', inp.value.trim() !== '' && (!isFinite(v) || v < 0));
       });
       root.querySelector('[data-due-box]').classList.toggle('has-due', tt.due > 0);
+      var lim = root.querySelector('[data-credit]');
+      if (lim) {
+        var cr = window.OTLInsights.creditCheck(st.partyId ? S.get('customers', st.partyId) : null, C.round2(prev + tt.balance));
+        lim.hidden = !cr;
+        if (cr) lim.innerHTML = icon('alert') + '<span>' + T('credit_note', { l: money(cr.limit), y: money(cr.over) }) + '</span>';
+      }
       storeDraft(kind, st);
+    }
+
+    /** What this customer (or supplier) usually takes: one tap adds the line with the last quantity and rate. */
+    function updateUsual() {
+      var box = root && root.querySelector('[data-usual]');
+      if (!box) return;
+      var list = st.partyId && !editing ? window.OTLInsights.usualItems(data(), kind, st.partyId, 4) : [];
+      box.hidden = !list.length;
+      box.innerHTML = list.length ? '<span class="muted">' + T('usual_items') + '</span>' + list.map(function (x) {
+        var p = S.get('products', x.productId);
+        return p ? '<button type="button" class="chip" data-usual-item="' + p.id + '" data-q="' + x.qty + '" data-r="' + x.rate + '">' + icon('plus') + esc(pname(p) + ' · ' + U.qty(x.qty, p.unit)) + '</button>' : '';
+      }).join('') : '';
+    }
+
+    /** Scanned barcode: the same product again adds one more to its line. */
+    function addScanned(pid) {
+      var it = st.items.filter(function (x) { return x.productId === pid && String(x.qty).trim() !== ''; })[0];
+      if (it) it.qty = String(C.round2(n(it.qty) + 1));
+      else {
+        var last = st.items[st.items.length - 1], row = blankItem(pid);
+        row.qty = '1';
+        if (last && String(last.qty).trim() === '') st.items[st.items.length - 1] = row; else st.items.push(row);
+      }
+      renderItems(); updateTotals();
     }
 
     function html() {
@@ -924,14 +1045,16 @@
         field('date', dateInput('date', st.date), true) +
         field('invoice_no', '<input class="input mono" value="' + esc(expectedNo) + '" readonly tabindex="-1">') +
         '</div></section>' +
-        '<section class="card"><div class="card-head"><h2>' + icon('stock') + T('items_section') + '</h2></div>' +
+        '<section class="card"><div class="card-head"><h2>' + icon('stock') + T('items_section') + '</h2><button type="button" class="btn btn-ghost btn-sm" data-scan>' + icon('barcode') + T('scan') + '</button></div>' +
+        '<div class="chips usual" data-usual hidden></div>' +
         '<div class="chips" data-quick>' + products().map(function (p) {
           return '<button type="button" class="chip" data-add-product="' + p.id + '"><span class="cat-' + esc(p.category) + '">' + icon(p.category) + '</span>' + esc(pname(p)) + '</button>';
         }).join('') + '</div>' +
         '<div class="table-wrap"><table class="items-table"><thead><tr><th class="c-sl">' + T('sl') + '</th><th>' + T('product') + '</th><th class="c-qty">' + T('qty') + '</th><th class="c-rate">' + T('rate') + '</th><th class="c-amt">' + T('amount') + '</th><th class="c-x"></th></tr></thead>' +
         '<tbody data-items>' + st.items.map(itemRow).join('') + '</tbody></table></div>' +
         '<button type="button" class="btn btn-ghost btn-sm" data-add-row>' + icon('plus') + T('add_item') + '</button>' +
-        '</section></div>' +
+        '</section>' +
+        (isSale ? '<details class="card dl-details"' + (st.delivery ? ' open' : '') + '><summary>' + icon('truck') + '<b>' + T('dl_title') + '</b><span class="muted">' + T('dl_hint') + '</span></summary><div class="grid g-2" data-dl>' + V.deliveryFields(st.delivery) + '</div></details>' : '') + '</div>' +
         '<aside class="inv-side"><section class="card summary-card">' +
         '<h2>' + icon('receipt') + T('payment_section') + '</h2>' +
         '<div class="sum-row"><span>' + T('subtotal') + '</span><b data-sum="subtotal"></b></div>' +
@@ -941,11 +1064,12 @@
         '<div class="sum-input"><span>' + T(isSale ? 'received_now' : 'paid_now') + '</span><div class="input-with-btn"><input class="input" name="paid" inputmode="decimal" value="' + esc(st.paid) + '" placeholder="' + U.loc(0) + '" aria-label="' + T(isSale ? 'received_now' : 'paid_now') + '"><button type="button" class="btn btn-soft btn-sm" data-full-paid>' + T('full_paid') + '</button></div></div>' +
         '<label class="sum-input"><span>' + T('method') + '</span><select class="input" name="method">' + METHODS.map(function (m) {
           return '<option value="' + m + '"' + (st.method === m ? ' selected' : '') + '>' + T('m_' + m) + '</option>';
-        }).join('') + '</select></label>' +
+        }).join('') + '</select></label>' + V.trxField(st.trxId, st.method) +
         '<div class="sum-due" data-due-box><span>' + T('due') + '</span><b data-sum="due"></b></div>' +
         '<div class="sum-note" data-sum="extra" hidden></div>' +
         '<div class="party-due-box"><div class="sum-row"><span>' + T('prev_due') + '</span><b data-sum="prev"></b></div>' +
         '<div class="sum-row strong"><span>' + T(isSale ? 'after_sale_due' : 'after_pur_due') + '</span><b data-sum="after"></b></div></div>' +
+        (isSale ? '<div class="notice" data-credit hidden></div>' : '') +
         '<label class="field"><span class="label">' + T('note') + ' <em>(' + T('optional') + ')</em></span><textarea class="input" name="note" rows="2">' + esc(st.note) + '</textarea></label>' +
         '<div class="form-errors" data-errors hidden></div>' +
         '<div class="form-actions"><button type="submit" class="btn btn-primary btn-lg btn-block" data-save>' + icon('check') + T(editing ? 'update' : 'save') + '</button>' +
@@ -977,7 +1101,7 @@
         st.partyId = p.id; st.partyName = p.name; st.phone = p.phone || ''; st.address = p.address || '';
         input.value = p.name; f.phone.value = st.phone; f.address.value = st.address;
         list.hidden = true;
-        updateParty(); updateTotals();
+        updateParty(); updateUsual(); updateTotals();
         var firstQty = root.querySelector('[data-items] [name=qty]');
         if (firstQty) firstQty.focus();
       }
@@ -991,7 +1115,7 @@
         } else {
           st.partyId = null;
         }
-        sel = -1; render(); updateParty(); updateTotals();
+        sel = -1; render(); updateParty(); updateUsual(); updateTotals();
       });
       input.addEventListener('keydown', function (e) {
         if (list.hidden) return;
@@ -1036,8 +1160,10 @@
       if (uniq.length) U.toast(uniq[0], 'error');
     }
 
+    var saving = false;
     function save(print) {
-      var name = st.partyName.trim();
+      if (saving) return; // a second press while a question is open must not save twice
+      var name = st.partyName.trim(), trx = st.method !== 'cash' ? window.OTLInsights.cleanTrx(st.trxId) : '';
       var rows = st.items.filter(function (it) { return String(it.qty).trim() !== ''; });
       var doc = {
         date: st.date,
@@ -1060,7 +1186,12 @@
         }).join('\n');
         ask = U.confirmBox(msg, { okText: t('save') });
       }
-      ask.then(function (ok) {
+      saving = true;
+      ask.then(function (ok) { return ok && V.trxOk(trx, editing && editing.id); }).then(function (ok) {
+        var c = isSale && st.partyId ? S.get('customers', st.partyId) : null, due = C.invoiceTotals(doc).balance;
+        return ok && c && due > 0 ? V.creditOk(c, C.round2(prevBalance() + due)) : ok;
+      }).then(function (ok) {
+        saving = false;
         if (!ok) return;
         var batch = [];
         var party = st.partyId ? S.get(k.col, st.partyId) : null;
@@ -1080,9 +1211,14 @@
         } else {
           rec = Object.assign({ id: S.uid(), no: C.nextNumber(data()[col], k.docPrefix) }, doc);
         }
+        if (trx) rec.trxId = trx; else delete rec.trxId;
+        // a delivery is saved only when something about it was filled in
+        var dl = st.delivery;
+        if (dl && ['truck', 'driver', 'phone', 'address', 'date'].some(function (key) { return String(dl[key] || '').trim(); })) rec.delivery = V.cleanDelivery(dl);
+        else delete rec.delivery;
         batch.push({ col: col, rec: rec });
         S.saveMany(batch);
-        if (!editing) clearDraft(kind);
+        if (!editing && !st.noDraft) clearDraft(kind);
         U.toast(t(editing ? (isSale ? 'updated_sale' : 'updated_purchase') : (isSale ? 'saved_sale' : 'saved_purchase'), { no: rec.no }));
         go('#/invoice/' + kind + '/' + rec.id + (print ? '?print=1' : ''));
       });
@@ -1094,11 +1230,19 @@
       var f = el.querySelector('form');
       bindAutocomplete();
       updateParty();
+      updateUsual();
       renderItems();
       updateTotals();
 
       f.addEventListener('input', function (e) {
         var x = e.target, tr = x.closest('tr[data-i]');
+        if (x.name.indexOf('dl_') === 0) {
+          st.delivery = st.delivery || { status: 'pending' };
+          st.delivery[x.name.slice(3)] = x.value;
+          st.dlSuggested = false;
+          storeDraft(kind, st);
+          return;
+        }
         if (tr) {
           var it = st.items[+tr.dataset.i];
           if (x.name === 'qty') { it.qty = x.value; tr.querySelector('[data-unit]').textContent = U.unitName(unitOf(it), n(it.qty)); }
@@ -1108,7 +1252,7 @@
           updateTotals();
           return;
         }
-        if (['discount', 'charges', 'paid', 'note', 'phone', 'address', 'date'].indexOf(x.name) >= 0) {
+        if (['discount', 'charges', 'paid', 'trxId', 'note', 'phone', 'address', 'date'].indexOf(x.name) >= 0) {
           st[x.name] = x.value;
           if (x.name === 'date') st.dateTouched = x.value !== today();
           updateTotals();
@@ -1130,13 +1274,27 @@
         } else if (x.name === 'method' || x.name === 'date') {
           st[x.name] = x.value;
           if (x.name === 'date') st.dateTouched = x.value !== today();
+          if (x.name === 'method') f.querySelector('[data-trx-field]').hidden = x.value === 'cash';
           updateTotals();
         }
+      });
+      if (isSale) f.querySelector('.dl-details').addEventListener('toggle', function (e) {
+        // opening the delivery part suggests the bill's date and the customer's address
+        // (closing it again without typing anything takes them back)
+        if (e.target.open === !!st.delivery || (!e.target.open && !st.dlSuggested)) return;
+        st.dlSuggested = e.target.open;
+        st.delivery = e.target.open ? { status: 'pending', date: st.date, address: st.address } : null;
+        f.dl_date.value = st.delivery ? st.date : ''; f.dl_address.value = st.delivery ? st.address : '';
+        storeDraft(kind, st);
       });
 
       f.addEventListener('click', function (e) {
         var b;
-        if ((b = e.target.closest('[data-add-row]'))) {
+        if ((b = e.target.closest('[data-usual-item]'))) {
+          var uid = b.dataset.usualItem, line = { productId: uid, qty: b.dataset.q, rate: b.dataset.r }, end = st.items[st.items.length - 1];
+          if (end && String(end.qty).trim() === '') st.items[st.items.length - 1] = line; else st.items.push(line);
+          renderItems(); updateTotals();
+        } else if ((b = e.target.closest('[data-add-row]'))) {
           st.items.push(blankItem(''));
           renderItems(); updateTotals();
           var sels = root.querySelectorAll('[data-items] [name=productId]');
@@ -1178,7 +1336,7 @@
 
       var clear = el.querySelector('[data-clear]');
       if (clear) clear.addEventListener('click', function () {
-        clearDraft(kind);
+        if (!st.noDraft) clearDraft(kind);
         st = fresh();
         el.innerHTML = html();
         mount(el);
@@ -1188,6 +1346,7 @@
     return {
       nav: kind,
       live: false,
+      addScanned: missing ? null : addScanned,
       title: function () { return editing ? t(isSale ? 'sale_edit_title' : 'pur_edit_title', { no: editing.no }) : t(isSale ? 'sale_title' : 'pur_title'); },
       html: html,
       mount: mount,
@@ -1221,16 +1380,21 @@
           '<button type="button" class="btn btn-ghost" data-del>' + icon('trash') + T('delete') + '</button>' +
           '<a class="btn btn-ghost" href="#/' + kind + '/' + doc.id + '">' + icon('edit') + T('edit') + '</a>' +
           '<a class="btn btn-ghost" href="#/' + kind + '/new">' + icon('plus') + T(kind === 'sale' ? 'new_sale_btn' : 'new_purchase_btn') + '</a>' +
+          (kind === 'sale' ? '<button type="button" class="btn btn-ghost" data-dl-edit="' + doc.id + '">' + icon('truck') + T(doc.delivery ? 'dl_edit' : 'dl_add') + '</button>' : '') +
+          '<button type="button" class="btn btn-ghost" data-share>' + icon('send') + T('share') + '</button>' +
+          '<button type="button" class="btn btn-ghost" data-receipt>' + icon('receipt') + T('rc_small') + '</button>' +
           '<button type="button" class="btn btn-ghost" data-dl="png" title="' + T('download_png_hint') + '">' + icon('download') + T('download_png') + '</button>' +
           '<button type="button" class="btn btn-dark" data-dl="pdf" title="' + T('download_pdf_hint') + '">' + icon('download') + T('download_pdf') + '</button>' +
           '<button type="button" class="btn btn-primary" data-print>' + icon('print') + T('print') + '</button>',
-          k.detail + doc[k.key]) +
+          k.detail + doc[k.key]) + (kind === 'sale' ? V.deliveryStrip(doc) : '') +
           '<div class="invoice-sheet">' + invoiceDoc(kind, doc) + '</div>';
       },
       mount: function (el) {
         var doc = S.get(col, id);
         if (!doc) return;
         el.querySelector('[data-print]').addEventListener('click', function () { U.printHtml(invoiceDoc(kind, S.get(col, id) || doc)); });
+        el.querySelector('[data-receipt]').addEventListener('click', function () { V.receiptModal(V.billReceipt(kind, S.get(col, id) || doc)); });
+        el.querySelector('[data-share]').addEventListener('click', function (e) { V.shareBill(kind, S.get(col, id) || doc, e.currentTarget); });
         el.querySelectorAll('[data-dl]').forEach(function (b) {
           b.addEventListener('click', function () { downloadInvoice(kind, S.get(col, id) || doc, b.dataset.dl, b); });
         });
@@ -1252,7 +1416,7 @@
   function PartyList(kind, q) {
     var k = KIND[kind], isC = kind === 'customer';
     var state = { q: (q && q.get('q')) || '', onlyDue: !!(q && q.get('due')), sort: q && q.get('due') ? 'due' : 'name' };
-    var root = null;
+    var root = null, shown = {};
 
     function html() {
       return pageHead(t(isC ? 'cust_title' : 'sup_title'), '<span data-sub></span>',
@@ -1284,9 +1448,15 @@
       var tb = 0, tp = 0, td = 0;
       rows.forEach(function (r) { tb += C.toUnits(r.s.totalBill); tp += C.toUnits(r.s.totalPaid); td += C.toUnits(r.s.due); });
       var emptyText = state.q ? t('empty_search', { q: state.q }) : t(isC ? 'empty_customers' : 'empty_suppliers');
-      root.querySelector('[data-list]').innerHTML = '<div class="card table-card"><div class="table-wrap"><table class="table responsive clickable">' +
+      var box = root.querySelector('[data-list]'), n0 = listStart(shown, [state.q, state.onlyDue, state.sort].join('|'));
+      box.innerHTML = '<div class="card table-card"><div class="table-wrap"><table class="table responsive clickable">' +
         '<thead><tr><th>' + T('name') + '</th><th>' + T('address') + '</th><th class="r">' + T('total_bill') + '</th><th class="r">' + T('total_paid') + '</th><th class="r">' + T('current_due') + '</th><th>' + T('last_activity') + '</th><th class="r">' + T('actions') + '</th></tr></thead><tbody>' +
-        (rows.length ? rows.map(function (r) {
+        (rows.length ? rows.slice(0, n0).map(row).join('') : emptyRow(7, emptyText)) +
+        '</tbody>' + (rows.length ? '<tfoot><tr><td colspan="2">' + T('total') + ' (' + U.loc(rows.length) + ')</td><td class="r">' + money(tb / 100) + '</td><td class="r">' + money(tp / 100) + '</td><td class="r"><span class="amt neg">' + money(td / 100) + '</span></td><td colspan="2"></td></tr></tfoot>' : '') +
+        '</table></div></div>';
+      listMore(box, rows, row, shown);
+
+      function row(r) {
           var p = r.p, s = r.s;
           return '<tr data-href="' + k.detail + p.id + '"><td data-label="' + T('name') + '"><div class="cell-party"><span class="avatar">' + esc(U.initials(p.name)) + '</span><div><b>' + highlight(p.name, state.q) + '</b><small>' + (p.phone ? icon('phone') + esc(p.phone) : '—') + '</small></div></div></td>' +
             '<td data-label="' + T('address') + '">' + (p.address ? highlight(p.address, state.q) : '<span class="muted">—</span>') + '</td>' +
@@ -1299,9 +1469,7 @@
             '<a class="icon-btn" href="#/' + k.docKind + '/new?' + (isC ? 'c' : 's') + '=' + p.id + '" title="' + T(isC ? 'new_sale_btn' : 'new_purchase_btn') + '" aria-label="' + T(isC ? 'new_sale_btn' : 'new_purchase_btn') + '">' + icon(isC ? 'sale' : 'purchase') + '</a>' +
             '<button type="button" class="icon-btn" data-edit="' + p.id + '" title="' + T('edit') + '" aria-label="' + T('edit') + '">' + icon('edit') + '</button>' +
             '<button type="button" class="icon-btn danger" data-del="' + p.id + '" title="' + T('delete') + '" aria-label="' + T('delete') + '">' + icon('trash') + '</button></div></td></tr>';
-        }).join('') : emptyRow(7, emptyText)) +
-        '</tbody>' + (rows.length ? '<tfoot><tr><td colspan="2">' + T('total') + ' (' + U.loc(rows.length) + ')</td><td class="r">' + money(tb / 100) + '</td><td class="r">' + money(tp / 100) + '</td><td class="r"><span class="amt neg">' + money(td / 100) + '</span></td><td colspan="2"></td></tr></tfoot>' : '') +
-        '</table></div></div>';
+      }
     }
 
     function mount(el) {
@@ -1366,7 +1534,7 @@
 
   function DueView(q) {
     var state = { kind: q && q.get('tab') === 'suppliers' ? 'supplier' : 'customer', q: '', sort: 'due', open: {} };
-    var root = null, lastRows = [], lastTotals = { due: 0 };
+    var root = null, lastRows = [], lastTotals = { due: 0 }, shown = {};
 
     function html() {
       return pageHead(t('due_title'), T('due_sub'),
@@ -1431,7 +1599,14 @@
       rows.forEach(function (r) { tb += C.toUnits(r.s.totalBill); tp += C.toUnits(r.s.totalPaid); tdu += C.toUnits(r.s.due); });
       h += '<div class="card table-card"><div class="table-wrap"><table class="table responsive due-table">' +
         '<thead><tr><th>' + T('name') + '</th><th class="r">' + T('total_bill') + '</th><th class="r">' + T('total_paid') + '</th><th class="r">' + T('current_due') + '</th><th>' + T('unpaid_bills') + '</th><th>' + T('oldest_unpaid') + '</th><th>' + T('last_payment') + '</th><th class="r">' + T('actions') + '</th></tr></thead><tbody>' +
-        (rows.length ? rows.map(function (r) {
+        (rows.length ? rows.slice(0, listStart(shown, [state.kind, state.q, state.sort].join('|'))).map(row).join('') : emptyRow(8, emptyText)) + '</tbody>' +
+        (rows.length ? '<tfoot><tr><td>' + T('total') + ' (' + U.loc(rows.length) + ')</td><td class="r">' + money(tb / 100) + '</td><td class="r">' + money(tp / 100) + '</td><td class="r"><span class="amt neg">' + money(tdu / 100) + '</span></td><td colspan="4"></td></tr></tfoot>' : '') +
+        '</table></div></div>';
+      var box = root.querySelector('[data-due-body]');
+      box.innerHTML = h;
+      if (rows.length) listMore(box, rows, row, shown);
+
+      function row(r) {
           var p = r.p, s = r.s, a = r.a, open = !!state.open[p.id];
           var ageCls = a.oldestDays == null ? 'ag-0' : a.oldestDays > 90 ? 'ag-4' : a.oldestDays > 60 ? 'ag-3' : a.oldestDays > 30 ? 'ag-2' : 'ag-1';
           var main = '<tr class="due-row' + (open ? ' open' : '') + '" data-toggle="' + p.id + '">' +
@@ -1445,6 +1620,7 @@
             '<td data-label="' + T('last_payment') + '">' + (a.lastPaymentDate ? U.date(a.lastPaymentDate) : '<span class="muted">' + T('never') + '</span>') + '</td>' +
             '<td class="r actions" data-label="' + T('actions') + '"><div class="row-actions">' +
             '<button type="button" class="icon-btn accent" data-pay="' + p.id + '" title="' + T(isC ? 'receive_payment' : 'pay_supplier') + '" aria-label="' + T(isC ? 'receive_payment' : 'pay_supplier') + '">' + icon('money') + '</button>' +
+            (isC ? '<button type="button" class="icon-btn" data-remind="' + p.id + '" title="' + T('remind') + '" aria-label="' + T('remind') + '">' + icon('bell') + '</button>' : '') +
             (p.phone ? '<a class="icon-btn" href="tel:' + esc(p.phone.replace(/[^\d+]/g, '')) + '" title="' + T('call') + '" aria-label="' + T('call') + '">' + icon('phone') + '</a>' : '') +
             '<a class="icon-btn" href="' + k.detail + p.id + '" title="' + T('view') + '" aria-label="' + T('view') + '">' + icon('eye') + '</a>' +
             '<button type="button" class="icon-btn" data-toggle-btn="' + p.id + '" title="' + T('due_details') + '" aria-label="' + T('due_details') + '" aria-expanded="' + open + '">' + icon('list') + '</button></div></td></tr>';
@@ -1458,13 +1634,11 @@
                 '<td class="r">' + money(u.total) + '</td><td class="r"><b class="amt neg">' + money(u.remaining) + '</b></td></tr>';
             }).join('') + '</tbody><tfoot><tr><td colspan="5">' + T('current_due') + '</td><td class="r"><b>' + money(s.due) + '</b></td></tr></tfoot></table>' +
             '<div class="btn-row"><button type="button" class="btn btn-primary btn-sm" data-pay="' + p.id + '">' + icon('money') + T(isC ? 'receive_payment' : 'pay_supplier') + '</button>' +
+            (isC ? '<button type="button" class="btn btn-ghost btn-sm" data-remind="' + p.id + '">' + icon('bell') + T('remind') + '</button><button type="button" class="btn btn-ghost btn-sm" data-collect="' + p.id + '">' + icon('phone') + T('collect') + '</button>' : '') +
             '<button type="button" class="btn btn-ghost btn-sm" data-statement="' + p.id + '">' + icon('print') + T('print_statement') + '</button>' +
             '<a class="btn btn-ghost btn-sm" href="' + k.detail + p.id + '">' + icon('eye') + T('full_details') + '</a></div></div></td></tr>' : '';
           return main + detail;
-        }).join('') : emptyRow(8, emptyText)) + '</tbody>' +
-        (rows.length ? '<tfoot><tr><td>' + T('total') + ' (' + U.loc(rows.length) + ')</td><td class="r">' + money(tb / 100) + '</td><td class="r">' + money(tp / 100) + '</td><td class="r"><span class="amt neg">' + money(tdu / 100) + '</span></td><td colspan="4"></td></tr></tfoot>' : '') +
-        '</table></div></div>';
-      root.querySelector('[data-due-body]').innerHTML = h;
+      }
     }
 
     function mount(el) {
@@ -1496,7 +1670,7 @@
           if (party) U.printHtml(statementDoc(state.kind, party));
           return;
         }
-        if (e.target.closest('a')) return;
+        if (e.target.closest('a,[data-remind],[data-collect]')) return;
         var tr = e.target.closest('[data-toggle-btn],[data-toggle]');
         if (!tr) return;
         var id = tr.dataset.toggleBtn || tr.dataset.toggle;
@@ -1529,6 +1703,7 @@
           '<button type="button" class="btn btn-primary" data-pay>' + icon('money') + T(isC ? 'receive_payment' : 'pay_supplier') + '</button>' +
           '<a class="btn btn-dark" href="#/' + k.docKind + '/new?' + (isC ? 'c' : 's') + '=' + p.id + '">' + icon(isC ? 'sale' : 'purchase') + T(isC ? 'new_sale_btn' : 'new_purchase_btn') + '</a>' +
           (p.phone ? '<a class="btn btn-ghost" href="tel:' + esc(p.phone.replace(/[^0-9+]/g, '')) + '">' + icon('phone') + T('call') + '</a>' : '') +
+          (isC && s.due > 0 ? '<button type="button" class="btn btn-ghost" data-remind="' + p.id + '">' + icon('bell') + T('remind') + '</button><button type="button" class="btn btn-ghost" data-collect="' + p.id + '">' + icon('phone') + T('collect') + '</button>' : '') +
           '<button type="button" class="btn btn-ghost" data-print>' + icon('print') + T('print_statement') + '</button>' +
           '<button type="button" class="btn btn-ghost" data-edit>' + icon('edit') + T('edit') + '</button>' +
           '<button type="button" class="btn btn-ghost danger" data-delete>' + icon('trash') + T('delete') + '</button>' +
@@ -1536,7 +1711,7 @@
           '<div class="kpi-grid five">' +
           kpi({ label: t('total_bill'), value: money(s.totalBill), sub: T('kpi_invoices', { n: U.loc(s.invoiceCount) }), icon: 'receipt', href: '#' + location.hash.slice(1) }) +
           kpi({ label: t('total_paid'), value: money(s.totalPaid), icon: 'wallet', href: '#' + location.hash.slice(1) }) +
-          kpi({ label: t(s.advance > 0 ? 'advance' : 'current_due'), value: money(s.advance > 0 ? s.advance : s.due), icon: 'alert', tone: s.due > 0 ? 'alert' : 'default', href: '#' + location.hash.slice(1), sub: s.openingDue ? T('opening_due') + ': ' + money(s.openingDue) : '' }) +
+          kpi({ label: t(s.advance > 0 ? 'advance' : 'current_due'), value: money(s.advance > 0 ? s.advance : s.due), icon: 'alert', tone: s.due > 0 ? 'alert' : 'default', href: '#' + location.hash.slice(1), sub: [s.openingDue ? T('opening_due') + ': ' + money(s.openingDue) : '', isC && p.creditLimit ? T('credit_limit') + ': ' + money(p.creditLimit) : ''].filter(Boolean).join(' · ') }) +
           kpi({ label: t('invoices_count'), value: U.loc(s.invoiceCount), icon: isC ? 'sale' : 'purchase', href: '#' + location.hash.slice(1) }) +
           kpi({ label: t('last_activity'), value: s.lastDate ? U.date(s.lastDate) : '—', icon: 'list', href: '#' + location.hash.slice(1) }) +
           '</div>' +
@@ -1624,11 +1799,11 @@
     var state = { type: (q && q.get('type')) || 'all', range: (q && q.get('range')) || 'all', from: '', to: '', q: '' };
     var r0 = rangeDates(state.range);
     state.from = r0[0]; state.to = r0[1];
-    var root = null;
+    var root = null, shown = {};
     var lastRows = [];
 
     function html() {
-      return pageHead(t('tx_title'), T('tx_sub'), '<button type="button" class="btn btn-ghost" data-csv>' + icon('download') + T('export_csv') + '</button>' +
+      return pageHead(t('tx_title'), T('tx_sub'), '<button type="button" class="btn btn-ghost" data-xl>' + icon('excel') + T('export_excel') + '</button><button type="button" class="btn btn-ghost" data-csv>' + icon('download') + T('export_csv') + '</button>' +
         '<a class="btn btn-primary" href="#/sale/new">' + icon('sale') + T('new_sale_btn') + '</a>') +
         '<div class="toolbar card wrap">' +
         '<div class="search-box">' + icon('search') + '<input class="input" type="search" data-q placeholder="' + T('tx_search_ph') + '" value="' + esc(state.q) + '" aria-label="' + T('search') + '"></div>' +
@@ -1671,8 +1846,10 @@
         '<div><span>' + T('sum_purchase') + '</span><b>' + money(s.purchase / 100) + '</b></div>' +
         '<div><span>' + T('sum_received') + '</span><b class="pos">' + money(s.received / 100) + '</b></div>' +
         '<div><span>' + T('sum_paid') + '</span><b class="neg">' + money(s.paid / 100) + '</b></div></div>';
-      root.querySelector('[data-list]').innerHTML = '<div class="card table-card"><div class="table-wrap"><table class="table responsive"><thead><tr><th>' + T('date') + '</th><th>' + T('tx_type') + '</th><th>' + T('ref') + '</th><th>' + T('tx_party') + '</th><th class="r">' + T('total') + '</th><th class="r">' + T('paid') + '</th><th class="r">' + T('due') + '</th><th class="r">' + T('actions') + '</th></tr></thead><tbody>' +
-        (rows.length ? rows.map(txRow).join('') : emptyRow(8, t('empty_tx'))) + '</tbody></table></div></div>';
+      var box = root.querySelector('[data-list]'), n0 = listStart(shown, [state.type, state.from, state.to, state.q].join('|'));
+      box.innerHTML = '<div class="card table-card"><div class="table-wrap"><table class="table responsive"><thead><tr><th>' + T('date') + '</th><th>' + T('tx_type') + '</th><th>' + T('ref') + '</th><th>' + T('tx_party') + '</th><th class="r">' + T('total') + '</th><th class="r">' + T('paid') + '</th><th class="r">' + T('due') + '</th><th class="r">' + T('actions') + '</th></tr></thead><tbody>' +
+        (rows.length ? rows.slice(0, n0).map(txRow).join('') : emptyRow(8, t('empty_tx'))) + '</tbody></table></div></div>';
+      listMore(box, rows, txRow, shown);
     }
 
     function csv() {
@@ -1715,6 +1892,7 @@
         });
       });
       el.querySelector('[data-csv]').addEventListener('click', csv);
+      el.querySelector('[data-xl]').addEventListener('click', function () { V.excelExport(state.from, state.to); });
     }
 
     return { nav: 'transactions', title: function () { return t('tx_title'); }, html: html, mount: mount, refresh: refresh };
@@ -1740,7 +1918,7 @@
               '<td class="r" data-label="' + T('opening_stock') + '">' + esc(U.qty(p.openingStock || 0, p.unit)) + '</td>' +
               '<td class="r" data-label="' + T('low_alert') + '">' + (p.lowStock ? esc(U.qty(p.lowStock, p.unit)) : '—') + '</td>' +
               '<td class="r strong" data-label="' + T('current_stock') + '"><span class="' + (s.isNegative ? 'amt neg' : s.isLow ? 'amt warn' : '') + '">' + esc(U.qty(s.current, p.unit)) + '</span></td>' +
-              '<td class="r"><div class="row-actions"><button type="button" class="icon-btn" data-edit="' + p.id + '" title="' + T('edit') + '" aria-label="' + T('edit') + '">' + icon('edit') + '</button>' +
+              '<td class="r"><div class="row-actions"><button type="button" class="icon-btn" data-print-label="' + p.id + '" title="' + T('label_print') + '" aria-label="' + T('label_print') + '">' + icon('barcode') + '</button><button type="button" class="icon-btn" data-edit="' + p.id + '" title="' + T('edit') + '" aria-label="' + T('edit') + '">' + icon('edit') + '</button>' +
               (p.core ? '' : '<button type="button" class="icon-btn danger" data-del="' + p.id + '" title="' + T('delete') + '" aria-label="' + T('delete') + '">' + icon('trash') + '</button>') + '</div></td></tr>';
           }).join('') + '</tbody></table></div></div>';
       },
@@ -1777,7 +1955,7 @@
       var owner = !!(s && s.user && s.user.role === 'owner');
       var canMove = A.deviceOnlyUsers().length > 0;
       return '<section class="card"><div class="card-head"><h2>' + icon('shield') + T('cloud_backups') + '</h2></div>' +
-        '<p class="muted">' + T('cloud_backups_desc') + '</p>' +
+        V.storageBlock() + '<p class="muted">' + T('cloud_backups_desc') + '</p>' +
         (owner ? '<div data-cloud-backups><p class="muted">' + T('loading') + '</p></div>' +
           '<div class="row-actions"><button type="button" class="btn btn-ghost btn-sm" data-cloud-now>' + icon('download') + T('cloud_backup_now') + '</button></div>'
           : '<p class="hint">' + T('cloud_backups_owner') + '</p>') +
@@ -1790,10 +1968,13 @@
       if (!box) return;
       A.onlineBackups().then(function (r) {
         var list = r.backups || [];
-        box.innerHTML = list.length ? '<div class="table-wrap"><table class="table mini"><tbody>' + list.map(function (b) {
+        box.innerHTML = list.length || (r.safety || []).length ? '<div class="table-wrap"><table class="table mini"><tbody>' + (r.safety || []).map(function (b) {
+          return '<tr><td><b>' + T('cloud_safety') + '</b><br><small>' + esc(U.timeAgo(b.at)) + '</small></td><td>' + T('backup_records', { n: U.loc(b.records) }) + '</td>' +
+            '<td class="r"><button type="button" class="btn btn-ghost btn-sm" data-cloud-day="' + esc(b.name) + '">' + icon('download') + T('backup_download') + '</button></td></tr>';
+        }).join('') + list.map(function (b) {
           return '<tr><td><b>' + esc(U.date(b.day)) + '</b></td><td>' + T('backup_records', { n: U.loc(b.records) }) + '</td>' +
             '<td class="r"><button type="button" class="btn btn-ghost btn-sm" data-cloud-day="' + esc(b.day) + '">' + icon('download') + T('backup_download') + '</button></td></tr>';
-        }).join('') + '</tbody></table></div>' : '<p class="muted">' + T('cloud_backups_none') + '</p>';
+        }).join('') + '</tbody></table></div><p class="hint">' + T('cloud_backups_keep', { d: U.loc(r.keepDays || 7), w: U.loc(r.keepWeeks || 0), m: U.loc(r.keepMonths || 0) }) + '</p>' : '<p class="muted">' + T('cloud_backups_none') + '</p>';
       }, function (e) { box.innerHTML = '<p class="muted">' + esc(authErrorText(e)) + '</p>'; });
     }
 
@@ -1849,9 +2030,10 @@
             '<button type="submit" class="btn btn-ghost">' + T('save') + '</button></form>' : '') + '</section>'
           : '<section class="card"><div class="card-head"><h2>' + icon('cloud') + T('set_device_storage') + '</h2></div><div data-sync-block>' + syncBlock() + '</div></section>') +
         (S.mode() === 'cloud' ? cloudBackupsCard() : '') +
+        V.walletCard() + V.settingsCard() +
 
         '<section class="card"><div class="card-head"><h2>' + icon('download') + T('set_backup') + '</h2></div><p class="muted">' + T('backup_desc') + '</p>' +
-        '<div class="btn-row"><button type="button" class="btn btn-primary" data-backup>' + icon('download') + T('backup_download') + '</button>' +
+        '<div class="btn-row"><button type="button" class="btn btn-primary" data-backup>' + icon('download') + T('backup_download') + '</button><button type="button" class="btn btn-ghost" data-xl>' + icon('excel') + T('export_excel') + '</button>' +
         '<label class="btn btn-ghost file-btn">' + icon('upload') + T('backup_restore') + '<input type="file" accept=".json,application/json" data-restore hidden></label></div></section>' +
 
         '<section class="card"><div class="card-head"><h2>' + icon('keyboard') + T('set_training') + '</h2></div><p class="muted">' + T('training_desc') + '</p>' +
@@ -1860,7 +2042,7 @@
         '<ul class="tips"><li>' + T('tip_1') + '</li><li>' + T('tip_2') + '</li><li>' + T('tip_3') + '</li><li>' + T('tip_4') + '</li></ul></section>' +
 
         '<section class="card danger-card"><div class="card-head"><h2>' + icon('alert') + T('set_danger') + '</h2></div><p class="muted">' + T('reset_desc') + '</p>' +
-        '<button type="button" class="btn btn-danger" data-reset>' + icon('trash') + T('reset_all') + '</button>' +
+        (V.mayErase() ? '<button type="button" class="btn btn-danger" data-reset>' + icon('lock') + T('reset_all') + '</button>' : '<p class="hint">' + icon('lock') + T('err_owner_only') + '</p>') +
         '<p class="about">' + U.logo(28) + '<span>' + T('about_text') + '</span></p></section>' +
         '</div>';
     }
@@ -1901,16 +2083,20 @@
           var obj;
           try { obj = JSON.parse(reader.result); } catch (err) { obj = null; }
           if (!obj || obj.app !== 'Our Trade Link' || !obj.data) { U.toast(t('invalid_backup'), 'error'); return; }
-          U.confirmBox(t('restore_confirm'), { danger: true, okText: t('backup_restore') }).then(function (ok) {
-            if (!ok) return;
-            var res = S.importAll(obj);
+          V.askPassword({ title: t('backup_restore'), message: t('restore_confirm'), okText: t('backup_restore') }).then(function (yes) {
+            if (!yes) return;
+            var back = keepCopy(yes), res = S.importAll(obj);
             seedDefaults();
             var count = res.saved.filter(function (r) { return !r.deleted; }).length;
-            U.toast(t('restored', { n: U.loc(count) }));
+            U.toast(t('restored', { n: U.loc(count) }), 'success', back);
           });
         };
         reader.readAsText(file);
       });
+      el.querySelector('[data-xl]').addEventListener('click', function () { V.excelExport('', ''); });
+      V.bindWalletCard(el);
+      V.bindSettingsCard(el);
+      V.loadStorage(el);
       if (el.querySelector('[data-cloud-backups]')) loadCloudBackups();
       el.addEventListener('click', function (e) {
         var day = e.target.closest('[data-cloud-day]');
@@ -1920,10 +2106,13 @@
         if (e.target.closest('[data-move-device]')) offerDeviceData(A.session(), true);
       });
       el.querySelector('[data-demo]').addEventListener('click', loadDemo);
-      el.querySelector('[data-demo-remove]').addEventListener('click', removeDemo);
-      el.querySelector('[data-reset]').addEventListener('click', function () {
-        U.confirmBox(t('reset_desc'), { danger: true, okText: t('reset_all'), typeToConfirm: 'ERASE', title: t('reset_all') }).then(function (ok) {
-          if (ok) { eraseAll(); U.toast(t('reset_done')); }
+      el.querySelector('[data-demo-remove]').addEventListener('click', askRemoveDemo);
+      if (V.mayErase()) el.querySelector('[data-reset]').addEventListener('click', function () {
+        V.askPassword({ title: t('reset_all'), message: t('reset_desc'), okText: t('reset_all') }).then(function (yes) {
+          if (!yes) return;
+          var back = keepCopy(yes);
+          eraseAll();
+          U.toast(t('reset_done'), 'success', back);
         });
       });
     }
@@ -2027,12 +2216,26 @@
     if (batch.length) S.saveMany(batch);
     U.toast(t('demo_removed', { n: U.loc(batch.length) }));
   }
+  function askRemoveDemo() {
+    var count = S.COLS.reduce(function (a, c) { return a + S.all(c).filter(function (r) { return r.demo; }).length; }, 0);
+    U.confirmBox(t('demo_remove_ask', { n: U.loc(count) }), { danger: true, okText: t('demo_remove') }).then(function (ok) { if (ok) removeDemo(); });
+  }
+
+  /** Before everything is erased or replaced: a backup file if wanted, and an "Undo" for the next few seconds. */
+  function keepCopy(answer) {
+    var before = S.exportAll(), shopId = S.currentShop(), user = A.session().user.id;
+    if (answer.copy) U.downloadFile('our-trade-link-before-erase-' + today() + '.json', JSON.stringify(before, null, 1), 'application/json');
+    return { label: t('undo'), run: function () {
+      var s = A.session();
+      if (s && s.user.id === user && S.currentShop() === shopId) { S.importAll(before); U.toast(t('saved')); }
+    } };
+  }
 
   function eraseAll() {
     var batch = [];
     S.COLS.forEach(function (c) {
-      if (c === 'settings') return;
       S.all(c).forEach(function (r) {
+        if (c === 'settings' && r.id.indexOf('closing-') !== 0) return; // shop details stay, cash closings go
         if (c === 'products' && r.core) return;
         batch.push({ col: c, rec: Object.assign({}, r, { deleted: true }) });
       });
@@ -2064,7 +2267,7 @@
 
   function authErrorText(e) {
     var code = (e && e.code) || 'err_generic';
-    if (code === 'err_locked') return t('err_locked', { s: U.loc(e.retryAfter || 60) });
+    if (code === 'err_locked' || code === 'err_code_wait') return t(code, { s: U.loc(e.retryAfter || 60) });
     var s = t(code);
     return s === code ? t('err_generic') + (/^HTTP/.test(code) ? ' (' + code + ')' : '') : s;
   }
@@ -2102,8 +2305,10 @@
     document.body.classList.add('auth-mode');
     document.body.classList.remove('drawer-open');
     document.querySelectorAll('.modal-backdrop').forEach(function (m) { m.remove(); });
+    // signed out: nothing of the shop stays on the page behind this screen
+    ['main', 'sidebar', 'topbar'].forEach(function (id) { var box = document.getElementById(id); if (box) box.innerHTML = ''; });
     var root = document.getElementById('auth-root');
-    var st = { tab: opts.tab || 'signin', idType: /^[\d+০-৯]/.test(opts.identifier || '') ? 'phone' : 'email', server: null, notice: opts.notice || '', prefill: opts.identifier || '', values: {} };
+    var st = { tab: opts.tab || 'signin', tabPicked: !!opts.picked, idType: /^[\d+০-৯]/.test(opts.identifier || '') ? 'phone' : 'email', server: null, notice: opts.notice || '', prefill: opts.identifier || '', values: {} };
     document.title = t('sign_in') + ' · ' + t('app_name');
 
     function keep() {
@@ -2143,7 +2348,7 @@
         '<div class="auth-card">' +
         '<div class="auth-mobile-brand">' + U.logo(46) + '<div><b>' + esc(shopName()) + '</b><small>' + T('app_tagline') + '</small></div></div>' +
         '<h1>' + esc(title) + '</h1><p class="auth-sub">' + esc(sub) + '</p>' +
-        (st.notice ? '<div class="auth-notice">' + icon('alert') + '<span>' + T(st.notice) + '</span></div>' : '') +
+        (st.notice ? '<div class="auth-notice' + (st.notice === 'qr_welcome' ? ' auth-info' : '') + '">' + icon(st.notice === 'qr_welcome' ? 'qr' : 'alert') + '<span>' + T(st.notice) + '</span></div>' : '') +
         '<div class="segmented seg-full auth-tabs" data-tabs>' +
           '<label><input type="radio" name="tab" value="signin"' + (!isSignup ? ' checked' : '') + '><span>' + icon('lock') + T('sign_in') + '</span></label>' +
           '<label><input type="radio" name="tab" value="signup"' + (isSignup ? ' checked' : '') + '><span>' + icon('plus') + T('sign_up') + '</span></label></div>' +
@@ -2162,9 +2367,11 @@
         '<div class="form-errors" data-err role="alert" hidden></div>' +
         '<button type="submit" class="btn btn-primary btn-lg btn-block" data-submit>' + icon(isSignup ? 'plus' : 'lock') + '<span>' + T(isSignup ? (first ? 'auth_create_owner' : 'auth_create') : 'sign_in') + '</span></button>' +
         '</form>' +
+        (!isSignup ? '<button type="button" class="auth-forgot" data-a-forgot>' + icon('lock') + T('forgot_link') + '</button>' : '') +
         '<div class="auth-status">' + statusLine + '</div>' +
         (isSignup && first ? '<p class="auth-note">' + icon('shield') + '<span>' + T('auth_owner_note') + '</span></p>' : '') +
-        (!isSignup ? '<p class="auth-note">' + icon('lock') + '<span>' + T('auth_forgot') + '</span></p>' : '') +
+        '<div class="auth-tiles"><button type="button" class="auth-tile" data-a-tile="install"' + (installState() === 'installed' ? ' hidden' : '') + '><span class="at-ic">' + icon('download') + '</span><span><b>' + T('install_app') + '</b><small>' + T('tile_install') + '</small></span></button>' +
+        '<button type="button" class="auth-tile" data-a-tile="qr"><span class="at-ic">' + icon('qr') + '</span><span><b>' + T('qr_app_title') + '</b><small>' + T('tile_qr') + '</small></span></button></div>' +
         '</div>' +
         '<footer class="auth-foot app-foot">' + creditHtml() + '</footer>' +
         '</section></div>';
@@ -2177,6 +2384,11 @@
       root.querySelector('[data-a-theme]').addEventListener('click', function () { keep(); U.setTheme(U.prefs.theme === 'dark' ? 'light' : 'dark'); render(); });
       var instBtn = root.querySelector('[data-a-install]');
       if (instBtn) instBtn.addEventListener('click', function () { keep(); runInstall(); });
+      root.querySelectorAll('[data-a-tile]').forEach(function (b) {
+        b.addEventListener('click', function () { keep(); if (b.dataset.aTile === 'qr') V.appModal(); else runInstall(); });
+      });
+      var forgot = root.querySelector('[data-a-forgot]');
+      if (forgot) forgot.addEventListener('click', function () { keep(); V.forgotModal(st.values.identifier || ''); });
       var tabs = root.querySelector('[data-tabs]');
       if (tabs) tabs.addEventListener('change', function (e) { keep(); st.tab = e.target.value; st.tabPicked = true; st.notice = ''; render(); });
       root.querySelector('[data-idtype]').addEventListener('change', function (e) {
@@ -2389,18 +2601,33 @@
     });
   }
 
-  function logoutFlow() {
-    var pending = S.status().pending || 0;
+  /** next: another account's Gmail or mobile (from its QR code) to fill in after signing out. */
+  function logoutFlow(next) {
+    var pending = S.status().pending || 0, other = typeof next === 'string' ? next : '';
     var s = A.session();
-    var msg = t('logout_confirm') + (pending && s && s.mode !== 'local' ? '\n\n' + t('logout_pending', { n: U.loc(pending) }) : '');
+    var msg = (other ? t('qr_switch', { a: s ? s.user.identifier : '', b: other }) : t('logout_confirm')) +(pending && s && s.mode !== 'local' ? '\n\n' + t('logout_pending', { n: U.loc(pending) }) : '');
     U.confirmBox(msg, { title: t('log_out'), okText: t('log_out') }).then(function (ok) {
       if (!ok) return;
       var id = s ? s.user.identifier : '';
       Promise.resolve(S.syncNow()).catch(function () { return false; }).then(function () { return A.logout(); }).then(function () {
         U.toast(t('logged_out'), 'info');
-        showAuth({ identifier: id });
+        if (other) showAuth({ tab: 'signin', picked: true, identifier: other, notice: 'qr_welcome' });
+        else showAuth({ identifier: id });
       });
     });
+  }
+
+  /** This page was opened by scanning an account's QR code. The code names the account only; the password is always asked. */
+  function openAccountLink() {
+    var link = V.fromAddress(), id = C.normalizeIdentifier(link), s = A.session();
+    if (!link) return false;
+    history.replaceState(null, '', location.pathname + location.search + '#/dashboard');
+    if (!signedIn) showAuth({ tab: 'signin', picked: true, identifier: id ? id.value : '', notice: id ? 'qr_welcome' : '' });
+    else {
+      route();
+      if (id && s && s.user.identifier !== id.value) logoutFlow(id.value);
+    }
+    return true;
   }
 
   function passwordModal() {
@@ -2435,10 +2662,11 @@
     if (!s) return '';
     var u = s.user;
     return '<div class="user-menu"><button type="button" class="user-btn" data-user-btn aria-haspopup="true" aria-expanded="false" title="' + esc(u.name) + '">' +
-      '<span class="avatar sm">' + esc(U.initials(u.name)) + '</span><span class="user-name">' + esc(u.name) + '</span></button>' +
+      V.avatar(u, 'sm') + '<span class="user-name">' + esc(u.name) + '</span></button>' +
       '<div class="user-pop" data-user-pop hidden>' +
-      '<div class="up-head"><span class="avatar">' + esc(U.initials(u.name)) + '</span><div><b>' + esc(u.name) + '</b><small>' + esc(u.identifier) + '</small>' + roleBadge(u.role) + '</div></div>' +
+      '<div class="up-head">' + V.avatar(u) + '<div><b>' + esc(u.name) + '</b><small>' + esc(u.identifier) + '</small>' + roleBadge(u.role) + '</div></div>' +
       '<a class="up-item" href="#/accounts">' + icon('user') + T('my_account') + '</a>' +
+      '<button type="button" class="up-item" data-up-qr>' + icon('qr') + T('qr_mine') + '</button>' +
       '<button type="button" class="up-item" data-up-pw>' + icon('lock') + T('change_password') + '</button>' +
       '<button type="button" class="up-item up-small" data-up-lang>' + icon('globe') + T('language') + ': ' + T('lang_switch') + '</button>' +
       '<button type="button" class="up-item up-small" data-up-theme>' + icon(U.prefs.theme === 'dark' ? 'sun' : 'moon') + T(U.prefs.theme === 'dark' ? 'theme_light' : 'theme_dark') + '</button>' +
@@ -2453,6 +2681,7 @@
     btn.addEventListener('click', function (e) { e.stopPropagation(); pop.hidden = !pop.hidden; btn.setAttribute('aria-expanded', String(!pop.hidden)); });
     pop.addEventListener('click', function (e) {
       if (e.target.closest('[data-up-pw]')) { pop.hidden = true; passwordModal(); }
+      else if (e.target.closest('[data-up-qr]')) { pop.hidden = true; V.accountModal(A.session().user); }
       else if (e.target.closest('[data-up-lang]')) { pop.hidden = true; setLanguage(U.prefs.lang === 'en' ? 'bn' : 'en'); }
       else if (e.target.closest('[data-up-theme]')) { pop.hidden = true; setThemeMode(U.prefs.theme === 'dark' ? 'light' : 'dark'); }
       else if (e.target.closest('[data-up-out]')) { pop.hidden = true; logoutFlow(); }
@@ -2536,7 +2765,7 @@
       if (L2.cached) h += '<div class="notice">' + icon('cloud') + '<span>' + T('acct_cached') + (L2.fetchedAt ? ' · ' + esc(U.timeAgo(L2.fetchedAt)) : '') + '</span></div>';
 
       var mine = entryStats(u.id);
-      h += '<div class="grid g-2 acct-top"><section class="card me-card"><div class="me-head"><span class="avatar lg">' + esc(U.initials(u.name)) + '</span><div><h2>' + esc(u.name) + '</h2>' +
+      h += '<div class="grid g-2 acct-top"><section class="card me-card"><div class="me-head">' + V.avatarButton(u) + '<div><h2>' + esc(u.name) + '</h2>' +
         '<div class="me-id">' + icon(u.idType === 'phone' ? 'phone' : 'mail') + '<span>' + esc(u.identifier) + '</span></div>' + roleBadge(u.role) + '</div></div>' +
         '<dl class="me-facts"><div><dt>' + T('acct_signed_up') + '</dt><dd>' + esc(U.timeAgo(me.createdAt || u.createdAt)) + '</dd></div>' +
         '<div><dt>' + T('acct_last_login') + '</dt><dd>' + esc(U.timeAgo(me.lastLoginAt || s.at)) + '</dd></div>' +
@@ -2555,7 +2784,7 @@
           '<div class="form-errors" data-err role="alert" hidden></div>' +
           '<div><button type="submit" class="btn btn-primary">' + icon('plus') + T('acct_add_btn') + '</button></div></form>' : '') +
         '</section>';
-      h += '</div>';
+      h += '</div>' + V.accountCard(u);
 
       var users = L2.users || [];
       var cols = L2.isOwner ? 9 : 8;
@@ -2563,7 +2792,7 @@
         '<div class="table-wrap"><table class="table responsive"><thead><tr><th>' + T('name') + '</th><th>' + T('acct_role') + '</th><th>' + T('acct_signed_up') + '</th><th>' + T('acct_last_login') + '</th><th class="r">' + T('acct_logins') + '</th><th class="r">' + T('acct_entries') + '</th><th class="r">' + T('acct_sales_by') + '</th><th>' + T('status') + '</th>' + (L2.isOwner ? '<th class="r">' + T('actions') + '</th>' : '') + '</tr></thead><tbody>' +
         (users.length ? users.map(function (x) {
           var sx = entryStats(x.id), self = x.id === u.id;
-          return '<tr><td data-label="' + T('name') + '"><div class="cell-party"><span class="avatar">' + esc(U.initials(x.name)) + '</span><div><b>' + esc(x.name) + (self ? ' <small class="muted">(' + T('acct_you') + ')</small>' : '') + '</b><small>' + esc(x.identifier) + '</small></div></div></td>' +
+          return '<tr><td data-label="' + T('name') + '"><div class="cell-party">' + V.avatar(x) + '<div><b>' + esc(x.name) + (self ? ' <small class="muted">(' + T('acct_you') + ')</small>' : '') + '</b><small>' + esc(x.identifier) + '</small></div><button type="button" class="icon-btn" data-qr-user="' + x.id + '" title="' + T('qr_title') + '" aria-label="' + T('qr_title') + '">' + icon('qr') + '</button></div></td>' +
             '<td data-label="' + T('acct_role') + '">' + roleBadge(x.role) + '</td>' +
             '<td data-label="' + T('acct_signed_up') + '">' + esc(U.timeAgo(x.createdAt)) + '</td>' +
             '<td data-label="' + T('acct_last_login') + '">' + esc(U.timeAgo(x.lastLoginAt)) + '</td>' +
@@ -2592,7 +2821,7 @@
             '<td data-label="' + T('acct_action') + '"><span class="badge ' + (a.action === 'deleted' ? 'b-red' : a.action === 'created' ? 'b-green' : 'b-amber') + '">' + T('act_' + a.action) + '</span></td>' +
             '<td data-label="' + T('acct_what') + '">' + (link ? '<a href="' + link + '">' + label + '</a>' : label) + '</td>' +
             '<td class="r" data-label="' + T('amount') + '">' + (a.amount != null ? money(a.amount) : '—') + '</td></tr>';
-        }).join('') : emptyRow(5, t('acct_no_activity'))) + '</tbody></table></div></section>';
+        }).join('') : emptyRow(5, t('acct_no_activity'))) + '</tbody></table></div></section>' + V.historyCard();
 
       var logs = (L2.logins || []).slice(0, 60);
       var dev = A.deviceHistory().slice(0, 30);
@@ -2622,7 +2851,9 @@
         if (document.activeElement && f.contains(document.activeElement)) focused = document.activeElement.name;
       }
       state.clearAdd = false;
+      var hist = b.querySelector('[data-hist-body]'), opened = hist ? hist.innerHTML : '';
       b.innerHTML = body();
+      if (opened && (hist = b.querySelector('[data-hist-body]'))) hist.innerHTML = opened;
       bindEyes(b);
       var nf = b.querySelector('[data-add-staff]');
       if (nf && typed) {
@@ -2670,9 +2901,15 @@
         });
       });
       bodyEl.addEventListener('click', function (e) {
-        var b = e.target.closest('[data-toggle-user],[data-reset-user]');
+        var b = e.target.closest('[data-toggle-user],[data-reset-user],[data-qr-me],[data-qr-user],[data-hist],[data-photo]');
         if (!b) return;
-        if (b.dataset.toggleUser) {
+        if ('photo' in b.dataset) V.photoModal();
+        else if ('qrMe' in b.dataset) V.accountModal(A.session().user);
+        else if (b.dataset.qrUser) {
+          var who = ((state.list && state.list.users) || []).filter(function (x) { return x.id === b.dataset.qrUser; })[0];
+          if (who) V.accountModal(who);
+        } else if ('hist' in b.dataset) V.openHistory(bodyEl, nameMap());
+        else if (b.dataset.toggleUser) {
           var dis = b.dataset.dis === '1';
           U.confirmBox(t(dis ? 'acct_disable_confirm' : 'acct_enable_confirm'), { danger: dis, okText: t(dis ? 'acct_disable' : 'acct_enable') })
             .then(function (ok) { if (ok) ownerDo('disable', { id: b.dataset.toggleUser, disabled: dis }); });
@@ -2742,6 +2979,7 @@
     var st = installState();
     document.querySelectorAll('[data-install-top]').forEach(function (b) { b.hidden = st !== 'ready'; });
     document.querySelectorAll('[data-install-state]').forEach(function (el) { el.innerHTML = installStateHtml(); });
+    document.querySelectorAll('[data-a-tile=install]').forEach(function (b) { b.hidden = st === 'installed'; });
     document.querySelectorAll('[data-a-install]').forEach(function (b) { b.outerHTML = authInstallBtn(); });
     var ab = document.querySelector('[data-a-install]');
     if (ab) ab.addEventListener('click', runInstall);
@@ -2790,9 +3028,9 @@
    * ===================================================================== */
 
   var NAV = [
-    ['nav_group_main', [['dashboard', 'dashboard', '#/dashboard']]],
-    ['nav_group_ops', [['sale', 'sale', '#/sale/new'], ['purchase', 'purchase', '#/purchase/new'], ['transactions', 'list', '#/transactions']]],
-    ['nav_group_manage', [['customers', 'users', '#/customers'], ['dues', 'receipt', '#/dues'], ['suppliers', 'factory', '#/suppliers'], ['stock', 'stock', '#/stock'], ['products', 'tag', '#/products'], ['settings', 'settings', '#/settings']]],
+    ['nav_group_main', [['dashboard', 'dashboard', '#/dashboard'], ['reports', 'trend', '#/reports'], ['assistant', 'spark', '#/assistant']]],
+    ['nav_group_ops', [['sale', 'sale', '#/sale/new'], ['purchase', 'purchase', '#/purchase/new'], ['transactions', 'list', '#/transactions'], ['deliveries', 'truck', '#/deliveries']]],
+    ['nav_group_manage', [['customers', 'users', '#/customers'], ['dues', 'receipt', '#/dues'], ['reminders', 'bell', '#/reminders'], ['suppliers', 'factory', '#/suppliers'], ['stock', 'stock', '#/stock'], ['products', 'tag', '#/products'], ['settings', 'settings', '#/settings']]],
     ['nav_group_support', [['accounts', 'shield', '#/accounts'], ['help', 'help', '#/help']]]
   ];
 
@@ -2845,6 +3083,7 @@
       '<div class="search-wrap"><span class="search-ic">' + icon('search') + '</span>' +
       '<input class="input" type="search" data-gsearch placeholder="' + T('search_customer_ph') + '" aria-label="' + T('search_customer_ph') + '" autocomplete="off">' +
       '<kbd class="kbd">/</kbd><div class="search-results" data-gresults hidden></div></div>' +
+      '<a class="btn btn-soft btn-sm top-ai" href="#/assistant" title="' + T('nav_assistant') + '">' + icon('spark') + '<span>' + T('ai_top') + '</span></a>' +
       '<div class="top-actions">' +
       '<button type="button" class="sync-pill compact" data-sync-pill data-compact></button>' +
       '<button type="button" class="btn btn-ghost btn-sm install-top" data-install-top hidden title="' + T('install_desc') + '">' + icon('download') + '<span>' + T('install_short') + '</span></button>' +
@@ -2867,6 +3106,10 @@
       });
     });
     bindGlobalSearch(topbar.querySelector('[data-gsearch]'), topbar.querySelector('[data-gresults]'));
+    var fab = document.querySelector('.fab');
+    if (!fab) { fab = document.createElement('a'); fab.className = 'fab'; fab.href = '#/assistant'; document.body.appendChild(fab); }
+    fab.innerHTML = icon('spark');
+    fab.title = t('nav_assistant'); fab.setAttribute('aria-label', t('nav_assistant'));
     renderStatus();
     if (current) setActiveNav(current.nav);
   }
@@ -2923,10 +3166,19 @@
   function rerenderCurrent() {
     if (!current) return;
     var y = window.scrollY;
-    main.innerHTML = current.html();
-    if (current.mount) current.mount(main);
+    show(current);
     document.title = current.title() + ' · ' + t('app_name');
     window.scrollTo(0, y);
+  }
+
+  /** Every page gets a fresh box, so nothing it listens to is left behind when it closes. */
+  function show(view) {
+    var box = document.createElement('div');
+    box.className = 'view';
+    box.innerHTML = view.html();
+    main.textContent = '';
+    main.appendChild(box);
+    if (view.mount) view.mount(box);
   }
 
   function parseHash() {
@@ -2957,12 +3209,17 @@
       case 'settings': view = SettingsView(); break;
       case 'accounts': view = AccountsView(); break;
       case 'help': view = HelpView(); break;
+      case 'reports': view = V.ReportsView(p[1], r.q); break;
+      case 'reminders': view = V.RemindersView(); break;
+      case 'deliveries': view = V.DeliveriesView(); break;
+      case 'assistant': view = V.AssistantView(); break;
       default: view = Dashboard();
     }
     current = view;
-    main.innerHTML = view.html();
-    if (view.mount) view.mount(main);
+    show(view);
+    window.OTLMotion.enter(main);
     setActiveNav(view.nav);
+    document.body.setAttribute('data-page', view.nav);
     document.title = view.title() + ' · ' + t('app_name');
     window.scrollTo(0, 0);
     document.body.classList.remove('drawer-open');
@@ -2981,12 +3238,13 @@
       if (bn) bn.textContent = shopName();
       if (!current) return;
       if (current.live === false) { if (current.onData) current.onData(); return; }
-      if (current.refresh) { current.refresh(); return; }
+      var before = window.OTLMotion.read(main);
+      if (current.refresh) { current.refresh(); window.OTLMotion.flash(main, before); return; }
       var y = window.scrollY;
       var active = document.activeElement;
       var focusInMain = active && main.contains(active);
-      main.innerHTML = current.html();
-      if (current.mount) current.mount(main);
+      show(current);
+      window.OTLMotion.flash(main, before);
       window.scrollTo(0, y);
       if (focusInMain) main.focus({ preventScroll: true });
     });
@@ -3009,8 +3267,9 @@
         A.expire();
         showAuth({ notice: wasLocal ? 'auth_cloud_ready' : '', identifier: session.user && session.user.identifier });
       } else if (session) startApp(session);
-      else showAuth();
-      window.addEventListener('hashchange', route);
+      else if (!V.fromAddress()) showAuth();
+      openAccountLink();
+      window.addEventListener('hashchange', function () { if (!openAccountLink()) route(); });
       S.on(onDataChanged);
       S.onStatus(function (st) { renderStatus(st); handleAuthStatus(st); });
       document.getElementById('drawer-backdrop').addEventListener('click', function () { document.body.classList.remove('drawer-open'); });
@@ -3027,7 +3286,8 @@
           inp.value = C.addDays(today(), Number(ds.dataset.dateSet) || 0);
           inp.dispatchEvent(new Event('input', { bubbles: true }));
           inp.dispatchEvent(new Event('change', { bubbles: true }));
-          inp.focus();
+          // on phones, focusing a date box opens the date picker over the form
+          if (!(window.matchMedia && matchMedia('(pointer: coarse)').matches)) inp.focus();
         }
         if (!e.target.closest('.user-menu')) {
           var up = document.querySelector('[data-user-pop]');
@@ -3065,6 +3325,22 @@
       });
     }
   }
+
+  /* ---------- screens kept in their own files (reports, payments, deliveries, QR codes, history, assistant) ---------- */
+
+  var H = {
+    C: C, S: S, U: U, t: t, T: T, esc: esc, icon: icon, money: money, num: num, today: today, data: data, n: n, numOrNaN: numOrNaN, optNum: optNum, norm: norm,
+    byId: byId, pname: pname, products: products, shop: shop, shopName: shopName, go: go, KIND: KIND, METHODS: METHODS, defaultRate: defaultRate,
+    field: field, dateInput: dateInput, pageHead: pageHead, notFound: notFound, emptyRow: emptyRow, dueBadge: dueBadge, highlight: highlight, itemsSummary: itemsSummary,
+    txList: txList, txBadge: txBadge, printHeader: printHeader, invoiceBalances: invoiceBalances, invoiceDoc: invoiceDoc, invoiceModel: invoiceModel, invoiceFileName: invoiceFileName,
+    downloadInvoice: downloadInvoice, niceTicks: niceTicks, barPath: barPath, kpi: kpi, tn: tn, rerender: rerenderCurrent, prefill: prefill,
+    paymentModal: paymentModal, partyModal: partyModal, productModal: productModal, copyText: copyText, errorText: authErrorText,
+    pwInput: pwInput, bindEyes: bindEyes, enterApp: enterApp, keepCopy: keepCopy,
+    current: function () { return current; }, signedIn: function () { return signedIn; }
+  };
+  ['connect', 'profile', 'pay', 'reports', 'ops', 'history', 'assistant'].forEach(function (name) { Object.assign(V, window.OTLViews[name](H)); });
+  H.methodBadge = V.methodBadge;
+  H.smartMessage = V.smartMessage;
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
